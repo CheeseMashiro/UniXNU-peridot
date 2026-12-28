@@ -1,0 +1,77 @@
+[[source]]
+kind = "soc"
+name = "sm8550"
+git = "https://github.com/UniXNU/UniXNU-sm8550-common.git"
+commit = "a9f45dc60c035084b95463781538380f4c3606c9"
+
+# External sources of UniXNU. "commit" pins a source; "path" (optional) fetches only that
+# subdirectory with a shallow, blobless, sparse checkout. A device repository may add its own
+# feeds.toml, and a local = "DIR" entry (or the unixnu command line) points a source at a local tree.
+# These are Apple open source references and edk2; none of them is copied into a UniXNU repository.
+
+[[source]]
+name = "xnu"
+kind = "refer"
+git = "https://github.com/apple-oss-distributions/xnu.git"
+ref = "xnu-10063.141.1"
+commit = "d8b80295118ef25ac3a784134bcf95cd8e88109f"
+# Everything that depends on the Darwin version is set here and passed to the kernel scripts.
+darwin = "23.6.0"
+version = "10063.141.1"
+driverkit_tag = "xnu-10063.121.3"    # earlier tag that still has iokit/DriverKit headers
+trustcache_tag = "xnu-8796.101.5"    # earlier tag that still has EXTERNAL_HEADERS/TrustCache
+
+[[source]]
+name = "libplatform"
+kind = "refer"
+git = "https://github.com/apple-oss-distributions/libplatform.git"
+ref = "libplatform-375.120.2"
+commit = "b7ed7cf5cf7dd12b98672435db2225a860f199d8"
+
+[[source]]
+name = "libdispatch"
+kind = "refer"
+git = "https://github.com/apple-oss-distributions/libdispatch.git"
+ref = "libdispatch-1542.100.32"
+commit = "701f4d1a24ae9c6863901bbbb22624b7d1b87321"
+
+[[source]]
+name = "AvailabilityVersions"
+kind = "refer"
+git = "https://github.com/apple-oss-distributions/AvailabilityVersions.git"
+ref = "AvailabilityVersions-157.2"
+commit = "149b1777f3e8c2133042d8e188f72e3adf6a7110"
+
+[[source]]
+name = "edk2"
+kind = "refer"
+git = "https://github.com/microsoft/mu_basecore.git"
+ref = "release/202608"
+commit = "cfb93724a06ff86ff5ba971413368a7809ee42a5"
+submodules = [
+  "MdePkg/Library/BaseFdtLib/libfdt",
+  "MdePkg/Library/MipiSysTLib/mipisyst",
+  "BaseTools/Source/C/BrotliCompress/brotli",
+  "MdeModulePkg/Library/BrotliCustomDecompressLib/brotli",
+  "SecurityPkg/DeviceSecurity/SpdmLib/libspdm",
+]
+
+[[source]]
+name = "libpthread"
+kind = "refer"
+git = "https://github.com/apple-oss-distributions/libpthread.git"
+ref = "libpthread-539.100.4"
+commit = "1f4f5265b319111142f1bf3a27d4484ef5a98314"
+
+[[source]]
+name = "corecrypto-2023"
+kind = "refer"
+git = "https://github.com/ONLYA/corecrypto-2023.git"
+commit = "11fba65b12d8830630e248dfa8344caf8b065f26"
+
+[[source]]
+name = "IOStorageFamily"
+kind = "refer"
+git = "https://github.com/apple-oss-distributions/IOStorageFamily.git"
+ref = "IOStorageFamily-337.100.1"
+commit = "7edb88fbae296fb7c8ce2f64e115e116e566d51c"

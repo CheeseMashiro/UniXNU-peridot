@@ -1,0 +1,57 @@
+{
+  "device": "peridot",
+  "soc": "SM8635",
+  "updated": "2026-12-28",
+  "targets": {
+    "v57ap-16k": {
+      "os_profile": "ios-27.0.1-24A446-v57ap",
+      "defconfig": "peridot_defconfig",
+      "page_size": 16384,
+      "verified_milestones": [
+        {
+          "phase": "Phase 1-2H",
+          "capture": "172011-959",
+          "status": "hardware-verified",
+          "highlights": [
+            "PROBE16K-f528: cores=8/8 curTG0=16K curTG1=16K PASS",
+            "vm_fault.c f75 cs_text_fixup_page(): tf_parsed=14 total=11, SpringBoard crashes=0",
+            "Native 120Hz DFPS: vt=5568->2784 hz=59.9->117.5 err=0x0",
+            "Metal suite 36/36 PASS; Wi-Fi browsing verified"
+          ]
+        },
+        {
+          "phase": "Phase 3A",
+          "capture": "181037-812",
+          "status": "hardware-verified",
+          "highlights": [
+            "Clean 51-entry NGPU (f530 Metal + native 16K PeridotAudio.driver)",
+            "Speaker & keyboard click audio PASS (PeridotAudio:HAL-f282)",
+            "Settings app opens cleanly (white screen fixed)"
+          ]
+        },
+        {
+          "phase": "Phase 3B",
+          "status": "built-pending-hardware-test",
+          "highlights": [
+            "PeridotBaseband.cpp runtime V57AP mav25 / D17AP mav21 + F429 earlyCcPid SIGTERM nudge",
+            "PeridotBaseband.o __DATA,__data == 0 B"
+          ]
+        }
+      ]
+    },
+    "d17ap-16k": {
+      "os_profile": "ios-27.0.1-24A446",
+      "defconfig": "peridot_d17ap_16k_defconfig",
+      "page_size": 16384,
+      "status": "frozen-legacy-baseline",
+      "reference_kernel_sha256": "f97791e630055e820a0f9322dd09b66db043408b5ee56457d147b1952d1297a9"
+    },
+    "d17ap-4k": {
+      "os_profile": "ios-27.0.1-24A446",
+      "defconfig": "peridot_d17ap_4k_defconfig",
+      "page_size": 4096,
+      "status": "frozen-legacy-backup",
+      "reference_kernel_sha256": "d93a98102e0cc696756fd68c983376db8582809d39b447af7ea6c371269abf1e"
+    }
+  }
+}

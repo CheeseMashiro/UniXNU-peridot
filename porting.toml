@@ -1,0 +1,550 @@
+schema_version = 1
+
+[device]
+name = "peridot"
+soc = "SM8635"
+os_profile = "ios-27.0.1-24A446-v57ap"
+summary = "Unified Xiaomi Poco F6 / Redmi Turbo 3 (peridot, SM8635) UniXNU repository supporting iOS 27.0.1 (24A446) V57AP 16K mainline plus D17AP 16K/4K legacy targets."
+
+[[area]]
+id = "configuration"
+status = "host-verified"
+components = []
+paths = [
+  "board.toml",
+  "feeds.toml",
+  "configs/peridot_defconfig",
+  "configs/peridot_d17ap_16k_defconfig",
+  "configs/peridot_d17ap_4k_defconfig",
+  "configs/peridot-gpu_defconfig",
+  "profiles/os/ios-27.0.1-24A446/*",
+  "profiles/os/ios-27.0.1-24A446-v57ap/*",
+  "unixnu.lock",
+]
+inputs = [
+  "Target device: Xiaomi Poco F6 / Redmi Turbo 3 (peridot), Qualcomm SM8635 (Cliffs).",
+  "Shared SoC feed: UniXNU-sm8550-common pinned at a9f45dc60c035084b95463781538380f4c3606c9.",
+  "OS profile: ios-27.0.1-24A446 (iPhone14,5 / D17AP, arm64e, xnu-12377.121.6 commit ac9718fb1af618d5ce8678d0dc6e8a58f252216f).",
+]
+configuration = [
+  "board.toml: schema_version = 2, board.name = 'peridot', board.soc = 'SM8635', board.soc_source = 'sm8550', board.os_profile = 'ios-27.0.1-24A446'.",
+  "configs/peridot_defconfig: CONFIG_XNU_SOURCE_CORECRYPTO14=y, CONFIG_XNU_SOURCE_PTHREAD=y, CONFIG_XNU_ARM_DT_PLATFORM=y, CONFIG_XNU_ARMCPU=y, CONFIG_XNU_SOURCE_STORAGE=y, CONFIG_XNU_NATIVE_RAM_BLOCK=y, CONFIG_XNU_PERIDOT_TOUCH=y, CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y, CONFIG_XNU_NATIVE_ADRENO=n.",
+  "Ordered patch series: arch (arm64e) -> soc (sm8550 xnu-12377) -> os (ios-27.0.1-24A446) -> device (patches/xnu/series).",
+]
+procedure = [
+  "./unixnu status --json",
+  "./unixnu tree",
+]
+findings = [
+  "Configuration layers resolve cleanly across profiles/arch/arm64e, UniXNU-sm8550-common, profiles/os/ios-27.0.1-24A446, and board.toml.",
+  "All 70+ ordered XNU patches apply cleanly onto xnu-12377.121.6 (ac9718fb1af6).",
+  "Combined repository layout follows hoshikv/UniXNU-peridot; unixnu.local.toml points uefi to ../hakios-peridot/Mu-Silicium and dtb to ../hakios-peridot/Mu-Silicium/Resources/DTBs/peridot.dtb.",
+]
+completion = [
+  "./unixnu status --json resolves board, SoC, OS profile, components, and patch series with zero errors.",
+  "./unixnu tree assembles out/peridot/ios-27.0.1-24A446/peridot/tree reproducibly.",
+]
+limits = [
+  "Still hosted as a combined UniXNU repository fork rather than a standalone Format 2 device-only repository.",
+  "Requires a dedicated SM8635 shared SoC repository once SM8635-specific platform differences diverge further from SM8550.",
+]
+next_action = [
+  "Migrate device-only files into a standalone Format 2 repository referencing upstream UniXNU and a shared SM8635 SoC repository when ready to publish.",
+]
+evidence = [
+  { kind = "host", reference = "board.toml", command = "./unixnu status --json && ./unixnu tree", revision = "110dfa9a209af3580063e200b94cbe6a485bf5b4", result = "Resolved schema_version=2 peridot/ios-27.0.1-24A446 (arm64e) configuration, 12 selected components plus VirtioMmioBlock dependency, and assembled build tree cleanly." },
+]
+
+[[area]]
+id = "firmware"
+status = "host-verified"
+components = ["DarwinBoot"]
+paths = [
+  "scripts/apply-peridot-firmware.py",
+  "scripts/firmware/*",
+  "package/*",
+  "drivers/DarwinBoot/*",
+]
+inputs = [
+  "Mu-Silicium UEFI checkout at ../hakios-peridot/Mu-Silicium with Platforms/Xiaomi/peridotPkg/peridot.dsc.",
+  "Mu_Basecore edk2 reference checkout (cfb93724a06ff86ff5ba971413368a7809ee42a5) with libfdt, mipisyst, brotli, and libspdm submodules.",
+  "Stock peridot DTB at ../hakios-peridot/Mu-Silicium/Resources/DTBs/peridot.dtb (710,660 bytes).",
+]
+configuration = [
+  "board.toml [firmware]: config = 'peridot', dsc = 'Platforms/Xiaomi/peridotPkg/peridot.dsc', fd = 'Build/peridotPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd', preflight = ['scripts/apply-peridot-firmware.py'].",
+  "FD_BASE = 0xa7100000, FD_SIZE = 0x300000 (768 blocks), ENABLE_SECUREBOOT=1, MEMORY_PROTECTION=TRUE, BUILDID_STRING=peridot-unixnu.",
+  "payload.loader = 'firmware', tools = true; DarwinBoot compiled into UniXNUPkg and embedded in the firmware volume.",
+]
+procedure = [
+  "./unixnu build package firmware -j 3",
+]
+findings = [
+  "Mu_Basecore required full initialization of all five submodules (libfdt, mipisyst, both brotli copies, libspdm) before package/build.sh and EDK II build succeed.",
+  "apply-peridot-firmware.py patches SiliciumPkg Sec entry to preserve the bootloader entry argument HOB and installs peridotPkg overlays.",
+  "EDK II CLANGPDB DEBUG build produces a verified 3,145,728-byte (0x300000) SILICIUM_UEFI.fd firmware volume.",
+]
+completion = [
+  "UniXNU.efi, DarwinBoot, and SILICIUM_UEFI.fd build cleanly and match exact FD_SIZE.",
+  "On hardware, fastboot boot reaches UEFI, loads UniXNU.efi, hands off through DarwinBoot, and enters XNU.",
+]
+limits = [
+  "Host-verified only in this pass; no peridot handset was connected over USB for live fastboot boot verification.",
+]
+next_action = [
+  "Connect a peridot device in fastboot mode and execute fastboot boot out/peridot/ios-27.0.1-24A446/peridot/boot/boot.img to capture UEFI Advanced Logger and DarwinBoot handoff checkpoints.",
+]
+evidence = [
+  { kind = "host", reference = "scripts/apply-peridot-firmware.py", command = "./unixnu build package firmware -j 3", revision = "110dfa9a209af3580063e200b94cbe6a485bf5b4", result = "Built UniXNUPkg (DEBUG CLANGPDB) and SILICIUM_UEFI.fd (3.0 MiB, sha256 da91f6594ca7c67192a301d66b1e2f20ce23acd67c411e0c978def813d8e99f7)." },
+]
+
+[[area]]
+id = "cpu"
+status = "host-verified"
+components = ["ArmDTPlatform", "ArmCpu"]
+paths = [
+  "dts/peridot.dts",
+  "profiles/arch/arm64e/*",
+  "patches/xnu-12377/*",
+]
+inputs = [
+  "SM8635 CPU topology: 3x Cortex-A520 (cpu0-2) + 4x Cortex-A720 (cpu3-6) + 1x Cortex-X4 (cpu7), ARMv9.2-A with FEAT_PAuth.",
+  "Shared sm8550.dtsi GICv3 and architectural timer nodes overridden in dts/peridot.dts.",
+]
+configuration = [
+  "dts/peridot.dts overrides cpu0..cpu7 compatible strings for Cortex-A520/A720/X4.",
+  "CONFIG_XNU_ARM_DT_PLATFORM=y, CONFIG_XNU_ARMCPU=y, CONFIG_XNU_NATIVE_ARCH_TIMER=y, CONFIG_XNU_NATIVE_PAN=y.",
+  "arm64e kernel built with -target arm64e-apple-ios27.0 -fptrauth-function-pointer-type-discrimination and native-pac-keys.patch.",
+]
+procedure = [
+  "./unixnu build kernel -j 3",
+]
+findings = [
+  "ArmDTPlatform and ArmCpu both pass -Werror build and arm64e-apple-ios27.0 Mach-O object audit.",
+  "Under Linux upstream LLVM 24 clang, BCM2837 targets ARMv8.3-A by default; CROSS_EXTRA_FLAGS must define __ARM_ARCH_8_2__ and __ARM_ARCH_8_3__ without __ARM_ARCH_8_4__/__ARM_ARCH_8_5__ so cswitch.s does not emit unsupported ARMv8.4 DIT instructions.",
+  "Upstream LLVM 24 clang rejects Apple's 4th __ptrauth string argument 'authenticates-null-values' in os/base.h and IOCircularDataQueueImplementation.h; scripts/linux/prepare-xnu.py drops the 4th argument on Linux hosts to match 3-argument __ptrauth.",
+]
+completion = [
+  "ArmDTPlatform, ArmCpu, and arm64e XNU compile and link cleanly on Linux.",
+  "On hardware, verify FEAT_PAuth ID registers, EL1 PAC key writes, and secondary CPU bring-up across all 8 cores.",
+]
+limits = [
+  "EL1 PAC key write trap checks (HCR_EL2.APK/API) and secondary core online bring-up have not yet been measured on this handset.",
+  "Linux build drops the Apple-only 'authenticates-null-values' 4th __ptrauth argument; macOS Xcode builds retain it verbatim.",
+]
+next_action = [
+  "Verify on-device FEAT_PAuth EL1 key register writes and SMP secondary CPU bring-up during first boot.",
+]
+evidence = [
+  { kind = "host", reference = "dts/peridot.dts", command = "./unixnu build kernel -j 3", revision = "110dfa9a209af3580063e200b94cbe6a485bf5b4", result = "ArmDTPlatform and ArmCpu passed -Werror and arm64e-apple-ios27.0 object audits; dtc compiled dts/peridot.dts into hardware.dtb." },
+]
+
+[[area]]
+id = "memory"
+status = "host-verified"
+components = ["SoftwareAES"]
+paths = [
+  "dts/peridot.dts",
+  "board.toml",
+  "scripts/build-software-aes-bindings.py",
+]
+inputs = [
+  "peridot DRAM node at 0x80000000 with size 0x380000000 (14 GiB descriptor in dts/peridot.dts; payload.dram_size = 0x380000000, owned_memory_size = 0x200000000).",
+  "Contiguous splash framebuffer reserved-memory region at 0xe3940000 size 0x2b00000.",
+  "Native 4 KiB L1 page tables (profiles/arch/arm64e) and SoftwareAES crypto bootstrap.",
+]
+configuration = [
+  "board.toml [payload]: dram_size = '0x380000000', [payload.adt] owned_memory_size = '0x200000000'.",
+  "board.toml [[bootimg.dtb_node]]: /chosen linux,initrd-start=0xA8000000..0xAD000000; /reserved-memory/splash_region reg=0xe3940000 size 0x2b00000.",
+  "CONFIG_XNU_SOURCE_CORECRYPTO14=y, CONFIG_XNU_CRYPTO_BOOTSTRAP='source', SoftwareAES + build-software-aes-bindings.py.",
+]
+procedure = [
+  "./unixnu build kernel -j 3",
+  "./unixnu build payload && ./unixnu bootimg",
+]
+findings = [
+  "SoftwareAES, corecrypto-14 (both regular and namespaced), and libcc_kext.a compile and audit cleanly as arm64e.",
+  "prepare-xnu.py build_cc_kext previously hardcoded arm64-apple-ios17.0; updated to derive arch and iOS deployment version from UNIXNU_XNU_ARCH and UNIXNU_IOS_VERSION.",
+]
+completion = [
+  "4 KiB page-table kernel, SoftwareAES, and DTB memory reservations build and round-trip cleanly.",
+  "On hardware, confirm arm_vm_init completes with no DRAM/reserved-memory overlap with ABL/TZ/splash regions.",
+]
+limits = [
+  "Memory reservations (12 GiB vs 16 GiB RAM SKUs and ABL/TZ carveouts) have not yet been verified on this physical handset.",
+]
+next_action = [
+  "Validate actual UEFI memory map and arm_vm_init physical range against the target peridot RAM SKU on hardware.",
+]
+evidence = [
+  { kind = "host", reference = "scripts/linux/prepare-xnu.py", command = "./unixnu build kernel -j 3", revision = "110dfa9a209af3580063e200b94cbe6a485bf5b4", result = "Built arm64e libcc_kext.a, libcorecrypto_kernel_noasm.a, and libSoftwareAES.a; bootimg fdtput/fdtget verified splash_region and initrd DTB properties." },
+]
+
+[[area]]
+id = "storage"
+status = "host-verified"
+components = ["ShengUfs", "VirtioMmioBlock", "RamBlock", "VerifiedRoot"]
+paths = [
+  "scripts/build-sheng-source-storage.py",
+  "scripts/macho_late_init.py",
+  "scripts/policies/ios-27.0.1-24A446/*",
+  "patches/xnu/source-storage-runtime.patch",
+]
+inputs = [
+  "SM8635 UFS host controller and PHY enabled via &ufs and &ufsphy in dts/peridot.dts.",
+  "IOStorageFamily-337.100.1 (7edb88fbae296fb7c8ce2f64e115e116e566d51c) public headers and owner-signed root policies under scripts/policies/ios-27.0.1-24A446.",
+]
+configuration = [
+  "CONFIG_XNU_SOURCE_STORAGE=y, CONFIG_XNU_SOURCE_STORAGE_TABLES='userdata', CONFIG_XNU_NATIVE_RAM_BLOCK=y, CONFIG_XNU_OWNER_ROOT_AUDIT=y, CONFIG_XNU_OWNER_ROOT_TRUST=y, CONFIG_XNU_OWNER_CACHE_MOUNT=y, CONFIG_XNU_OWNER_DATA_MOUNT=y, CONFIG_XNU_OWNER_UNION_SYSTEMOS=y.",
+  "kernel_args: native-source-storage=1 native-ufs-probe=2 -apfs_shared_datavolume.",
+  "board.toml [payload]: root_policies = '{tree}/build/sheng-source-storage/root-policies.bin' -> Payloads/kernel.macho.vroot.",
+]
+procedure = [
+  "./unixnu build kernel -j 3",
+  "./unixnu build payload",
+]
+findings = [
+  "Linux host LLVM 18 llvm-objcopy rejects --globalize-symbol on Mach-O objects; added scripts/macho_late_init.py to remove __DATA,__mod_init_func via llvm-objcopy and promote __GLOBAL__sub_I_* to external while keeping LC_DYSYMTAB and section relocations valid.",
+  "ShengUfs, VirtioMmioBlock, RamBlock, and libShengSourceStorage.a compile, audit as arm64e-apple-ios27.0, and link into XNU cleanly.",
+  "root-policies.bin (1,152 bytes) is packaged into Payloads/kernel.macho.vroot inside payload.img.",
+]
+completion = [
+  "Storage archives and root-policies.bin build and link into kernel.macho and payload.img.",
+  "On hardware, ShengUfs probes LUNs, authenticates OS/SystemOS windows on userdata, and mounts APFS root.",
+]
+limits = [
+  "profiles/os/ios-27.0.1-24A446/profile.toml currently holds placeholder sheng iPadOS 27.0.1 OS/SystemOS digests and volume UUIDs; these must be replaced with actual iPhone14,5 24A446 OS/SystemOS image digests and peridot Data volume UUID before mounting real userland.",
+]
+next_action = [
+  "Prepare iPhone14,5 24A446 userdata OS/SystemOS images, replace the placeholder digests/UUIDs in profile.toml and peridot_defconfig, and test native-ufs-probe=2 on hardware.",
+]
+evidence = [
+  { kind = "host", reference = "scripts/macho_late_init.py", command = "./unixnu build kernel -j 3 && ./unixnu build payload", revision = "110dfa9a209af3580063e200b94cbe6a485bf5b4", result = "Built arm64e ShengUfs, VirtioMmioBlock, RamBlock, libShengSourceStorage.a, and packaged 1,152-byte kernel.macho.vroot in payload.img." },
+]
+
+[[area]]
+id = "display"
+status = "host-verified"
+components = ["GopFramebuffer"]
+paths = [
+  "kits/peridot/LegacyDisplayProbe.cpp",
+  "kits/peridot/LegacyDisplaySupport27.cpp",
+  "scripts/build-gop-legacy-display.py",
+]
+inputs = [
+  "UEFI GOP contiguous splash framebuffer at 0xe3940000 (size 0x2b00000) handed off to XNU.",
+  "Peridot LegacyDisplayProbe and LegacyDisplaySupport27 kits built against iOS 27.0.1 IOMobileGraphicsFamily symbols.",
+]
+configuration = [
+  "CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y in configs/peridot_defconfig.",
+  "kernel_args: offline-legacy-register=1 offline-legacy-gop=1 offline-legacy-unit-scale=2 offline-legacy-pm=1 offline-legacy-validate=1 offline-legacy-transfer=1 offline-legacy-cpu-present=1 offline-legacy-phase=4 offline-mobile-graphics-client=1 offline-mobile-graphics-load=1.",
+]
+procedure = [
+  "./unixnu build kernel -j 3",
+]
+findings = [
+  "build-gop-legacy-display.py previously called macOS 'brew --prefix llvm' unconditionally; updated to use scripts/macho_late_init.py so it works identically on Linux and macOS.",
+  "libNativeLegacyDisplay.late.a (including NativeLegacyDisplay, NativeGOPPresenter, LegacyDisplayProbe, LegacyDisplaySupport27) builds and links into XNU.",
+]
+completion = [
+  "libNativeLegacyDisplay.late.a compiles and links cleanly.",
+  "On hardware, UEFI splash hands off to XNU framebuffer console and IOMobileGraphicsFamily legacy presenter.",
+]
+limits = [
+  "Panel stride, orientation, backlight control, and live IOMobileGraphicsFamily presentation have not yet been verified on hardware.",
+]
+next_action = [
+  "Boot boot.img on peridot and confirm verbose XNU console output and offline-legacy-gop=1 framebuffer handoff on the panel.",
+]
+evidence = [
+  { kind = "host", reference = "scripts/build-gop-legacy-display.py", command = "./unixnu build kernel -j 3", revision = "110dfa9a209af3580063e200b94cbe6a485bf5b4", result = "Built arm64e libNativeLegacyDisplay.late.a and linked into XNU without missing symbols." },
+]
+
+[[area]]
+id = "input"
+status = "host-verified"
+components = ["QcomGeniSpi"]
+paths = [
+  "kits/peridot/GoodixBerlin.c",
+  "kits/peridot/GoodixBerlin.h",
+  "kits/peridot/TouchBoard.h",
+  "kits/peridot/TouchKernelLibc.h",
+  "kits/peridot/TouchProbe.cpp",
+  "scripts/build-peridot-touch.py",
+  "patches/xnu/device/peridot-touch-probe.patch",
+]
+inputs = [
+  "Peridot Goodix Berlin touchscreen controller over Qualcomm GENI SPI bus (QcomGeniSpi).",
+  "Hardware buttons mapped in board.toml [adt.buttons]: hold, voldown, volup (home-button-type = 2).",
+]
+configuration = [
+  "CONFIG_XNU_PERIDOT_TOUCH=y in configs/peridot_defconfig.",
+  "kernel_args: peridot-touch=4 offline-hid-home=1 offline-hid-input=1 offline-key-events=1.",
+  "patches/xnu/device/peridot-touch-probe.patch invokes native_touch_probe() during BSD init.",
+]
+procedure = [
+  "./unixnu build kernel -j 3",
+]
+findings = [
+  "Updated scripts/build-peridot-touch.py to archive with 'xcrun ar rcs' for consistent Darwin Mach-O archive indices on Linux.",
+  "GoodixBerlin.c, GeniSpi.c, and TouchProbe.cpp compile cleanly against xnu-12377 arm64e compile records into libPeridotTouch.a and link into XNU.",
+]
+completion = [
+  "libPeridotTouch.a builds and links into XNU.",
+  "On hardware, Goodix Berlin responds over GENI SPI and injects touch coordinates into IOHIDFamily.",
+]
+limits = [
+  "SPI probe, IRQ delivery, and coordinate mapping have not yet been tested on physical peridot hardware.",
+]
+next_action = [
+  "Verify peridot-touch=4 GENI SPI probe logs and touch event reporting on hardware.",
+]
+evidence = [
+  { kind = "host", reference = "scripts/build-peridot-touch.py", command = "./unixnu build kernel -j 3", revision = "110dfa9a209af3580063e200b94cbe6a485bf5b4", result = "Built arm64e libPeridotTouch.a (GoodixBerlin.o, GeniSpi.o, TouchProbe.o) and linked into XNU." },
+]
+
+[[area]]
+id = "gpu"
+status = "implemented"
+components = ["AirNir"]
+paths = [
+  "configs/peridot-gpu_defconfig",
+  "kits/peridot/ShengGmu*",
+  "kits/peridot/ShengGpuSmmu*",
+  "scripts/prepare-peridot-gmu.py",
+  "scripts/data/peridot-gpu-inputs.json",
+]
+inputs = [
+  "Qualcomm Adreno 735 (SM8635, gen7_11_0, chip_id 0x43030b00, gmu_chip_id 0x70b0000) register map and power levels from peridot stock DTB.",
+  "Vendor firmware pins in board.toml [gpu]: gen71100_sqe.fw (66,036 B), gen71100_gmu.bin (80,680 B), gen71100_zap.mbn (12,088 B) from /vendor/firmware + /odm/firmware.",
+]
+configuration = [
+  "board.toml [gpu]: gpu_base=0x3d00000, gmu_base=0x3d68000, gmu_pdc_base=0xb280000, gpucc_base=0x3d90000, smmu_base=0x3da0000, gmem_bytes=0x180000, ubwc_version=4.",
+  "Disabled in configs/peridot_defconfig (CONFIG_XNU_NATIVE_ADRENO=n); selectable via configs/peridot-gpu_defconfig.",
+]
+procedure = [
+  "Extract gen71100_sqe.fw, gen71100_gmu.bin, and gen71100_zap.mbn into .cache/firmware/peridot-gpu.",
+  "./unixnu defconfig peridot-gpu_defconfig && ./unixnu build kernel",
+]
+findings = [
+  "Peridot Adreno 735 GMU/SMMU board files and prepare-peridot-gmu.py are implemented in-tree.",
+  "Default peridot_defconfig keeps CONFIG_XNU_NATIVE_ADRENO=n for initial bring-up so boot does not depend on proprietary GPU firmware blobs.",
+]
+completion = [
+  "Adreno 735 GMU cold start, SMMU context setup, PM4 submission, and Metal bridge verified on hardware.",
+]
+limits = [
+  "Vendor GPU firmware blobs are not present in .cache/firmware/peridot-gpu yet, and no dedicated GPU memory pool is reserved in ADT/UEFI.",
+]
+next_action = [
+  "Extract vendor gen71100 firmware files from a peridot device, test peridot-gpu_defconfig build, and reserve a GPU memory pool after base boot works.",
+]
+evidence = [
+  { kind = "source", reference = "kits/peridot/ShengGmu.c", result = "Adreno 735 (gen7_11_0) GMU, vote table, and GPU SMMU board files and peridot-gpu_defconfig exist in-tree." },
+]
+
+[[area]]
+id = "network"
+status = "planned"
+components = []
+paths = [
+  "dts/peridot.dts",
+]
+inputs = [
+  "Qualcomm WCN7850 / FastConnect Wi-Fi and Bluetooth subsystem details from peridot vendor DTS and firmware.",
+]
+configuration = [
+  "No Wi-Fi or Bluetooth driver is enabled in configs/peridot_defconfig yet.",
+]
+procedure = [
+  "Record PCIe/WLAN/BT hardware resources from vendor DTS and evaluate ath12k-wifi component integration after base boot and storage succeed.",
+]
+findings = [
+  "Network bring-up is deferred until base boot, console/log capture, storage, and userspace are verified on peridot.",
+]
+completion = [
+  "WLAN/BT hardware probes cleanly and passes packet traffic in iOS userspace.",
+]
+limits = [
+  "Not yet implemented or tested for peridot.",
+]
+next_action = [
+  "Inventory peridot PCIe/WLAN/BT nodes from dts/vendor stock DTS after base boot bring-up.",
+]
+evidence = []
+
+[[area]]
+id = "cellular"
+status = "planned"
+components = []
+paths = [
+  "dts/peridot.dts",
+]
+inputs = [
+  "SM8635 Qualcomm modem firmware, QRTR/QMI transport, and IPA/QMAP configuration from stock peridot firmware.",
+]
+configuration = [
+  "No baseband component is selected in board.toml yet.",
+]
+procedure = [
+  "Defer baseband integration until core boot, storage, display, and input are stable on hardware.",
+]
+findings = [
+  "Peridot includes a Qualcomm cellular modem, so cellular support remains planned rather than not-applicable.",
+]
+completion = [
+  "Modem boots, QRTR/QMI communicates with CommCenter, and SIM/data path registers.",
+]
+limits = [
+  "Not yet implemented.",
+]
+next_action = [
+  "Document modem PIL/QRTR resources from stock DTS after core OS bring-up.",
+]
+evidence = []
+
+[[area]]
+id = "audio"
+status = "planned"
+components = []
+paths = [
+  "dts/peridot.dts",
+]
+inputs = [
+  "SM8635 ADSP/LPASS audio DSP, codec, and routing tables from stock peridot firmware.",
+]
+configuration = [
+  "No native audio driver is enabled in configs/peridot_defconfig yet.",
+]
+procedure = [
+  "Record ADSP/codec hardware nodes after core display and input bring-up.",
+]
+findings = [
+  "Audio bring-up is deferred behind core boot and UI bring-up.",
+]
+completion = [
+  "Audio playback and capture work through CoreAudio / IOAudio2Family.",
+]
+limits = [
+  "Not yet implemented.",
+]
+next_action = [
+  "Inventory LPASS/codec nodes from stock peridot DTS after userspace reaches SpringBoard.",
+]
+evidence = []
+
+[[area]]
+id = "power"
+status = "implemented"
+components = ["AppleKeyStoreState"]
+paths = [
+  "board.toml",
+  "patches/xnu-12377/*",
+]
+inputs = [
+  "SM8550/SM8635 PMIC/PSCI reset and shutdown path, plus AppleKeyStoreState key-store/power event helper.",
+]
+configuration = [
+  "board.toml [adt.defaults]: sleep-disabled = 1.",
+  "AppleKeyStoreState component included and compiled as arm64e; sheng-platform-power.patch applied from UniXNU-sm8550-common.",
+]
+procedure = [
+  "./unixnu build kernel -j 3",
+]
+findings = [
+  "AppleKeyStoreState builds cleanly with -Werror and passes arm64e-apple-ios27.0 object audit.",
+  "Sleep is disabled via ADT defaults (sleep-disabled = 1) during initial bring-up.",
+]
+completion = [
+  "Clean PSCI reboot/shutdown, battery gauge reporting, and thermal/regulator management verified on hardware.",
+]
+limits = [
+  "SM8635-specific PMIC/RPMh regulator and fuel-gauge details have not been validated on peridot hardware yet.",
+]
+next_action = [
+  "Verify PSCI reboot/shutdown from UniXNU menu and XNU panic/loader-return path on hardware.",
+]
+evidence = [
+  { kind = "host", reference = "board.toml", command = "./unixnu build kernel -j 3", revision = "110dfa9a209af3580063e200b94cbe6a485bf5b4", result = "AppleKeyStoreState passed -Werror build and arm64e-apple-ios27.0 object audit; sheng-platform-power.patch applied cleanly." },
+]
+
+[[area]]
+id = "packaging"
+status = "host-verified"
+components = ["XnuPrelink"]
+paths = [
+  "scripts/unixnu/kernel.py",
+  "scripts/build-fileset-release-reference.py",
+  "scripts/make-peridot-adt.py",
+  "kits/XnuPrelink/*",
+]
+inputs = [
+  "iPhone14,5 iOS 27.0.1 (24A446) IPSW kernelcache.decompressed (sha256 d99b7719ad4b367db264a7682806aecaf6e0621c6761d07325a58337319d4238), DeviceTree.d17ap.im4p, and trustcaches.",
+  "Native XNU 12377.121.6 arm64e kernel plus RELEASE fileset-reference kernel built on Linux.",
+]
+configuration = [
+  "profiles/os/ios-27.0.1-24A446/profile.toml [kernel.prelink]: slide = '-0x1000000', 31 root kexts, --fileset-reference + --allow-missing.",
+  "board.toml [payload]: volume = 'PERIDOTES', size_mib = 80, [bootimg.image] header_version = 0, pagesize = 4096, base = 0x80000000, kernel_offset = 0x8000, ramdisk_offset = 0x28000000.",
+]
+procedure = [
+  "./unixnu build kernel -j 3",
+  "./unixnu build package firmware -j 3",
+  "./unixnu build payload",
+  "./unixnu bootimg",
+]
+findings = [
+  "Added Linux host make arguments to scripts/build-fileset-release-reference.py so the arm64e RELEASE reference kernel builds natively under WSL2 Ubuntu 24.04.",
+  "Original iPhone14,5 24A446 kernelcache leaves a 0x16c000-byte __DATA hole before com.apple.kec.Libm; reducing LOADER_LOG_SIZE in patches/xnu/loader-return.patch from 1 MiB to 256 KiB resolved 'Native __DATA overlaps a retained segment' and allowed XnuPrelink to emit a valid 75 MiB MH_FILESET kernel.macho.",
+  "Final Android boot.img is 86,261,760 bytes (82.27 MiB), fitting safely below peridot's 96 MiB bootloader ramdisk limit.",
+]
+completion = [
+  "Full end-to-end Linux build emits kernel.macho, SILICIUM_UEFI.fd, payload.img, and boot.img with verified headers and digests.",
+]
+limits = [
+  "Prelink currently uses --allow-missing against the fileset-reference kernel and has not yet been booted on physical hardware.",
+  "Peridot userdata image (OS + SystemOS + Data) is not yet populated for iPhone14,5 24A446.",
+]
+next_action = [
+  "Boot out/peridot/ios-27.0.1-24A446/peridot/boot/boot.img via fastboot on peridot and inspect prelink/runtime logs.",
+]
+evidence = [
+  { kind = "host", reference = "scripts/unixnu/kernel.py", command = "./unixnu build kernel -j 3 && ./unixnu build package firmware -j 3 && ./unixnu build payload && ./unixnu bootimg", revision = "110dfa9a209af3580063e200b94cbe6a485bf5b4", result = "Produced MH_FILESET kernel.macho (75 MiB, sha256 27ea184d04a2d49b1ee926f586026d2cbae8d74afe9e712a6af6bc9ab288f4f2), payload.img (80 MiB, sha256 7381e0429be3af04e5362c126fd406bc2529bccc588c14aebd18a619cf73f03b), and boot.img (86,261,760 bytes, sha256 03b5ffe7d36094f457ee3eea0136e126e554de8e0abddb94bc51f3c578b69e5a)." },
+]
+
+[[area]]
+id = "diagnostics"
+status = "host-verified"
+components = []
+paths = [
+  "patches/xnu/loader-return.patch",
+  "scripts/check-unixnu.py",
+  "scripts/porting-record.py",
+]
+inputs = [
+  "Resident UEFI Advanced Logger (installed from DxeCore at 110dfa9) and UniXNU Tools QR log exporter.",
+  "XNU return-to-loader fastboot debug channel (patches/xnu/loader-return.patch).",
+]
+configuration = [
+  "kernel_args: -v fastbootdebug=1 serial=3 debug=0x14e boot-progress=2.",
+  "LOADER_LOG_SIZE = 256 KiB in patches/xnu/loader-return.patch; payload.tools = true.",
+]
+procedure = [
+  "python3 scripts/porting-record.py check --device .",
+  "fastboot boot out/peridot/ios-27.0.1-24A446/peridot/boot/boot.img",
+]
+findings = [
+  "Reducing LOADER_LOG_SIZE from 1 MiB to 256 KiB keeps full early-boot, msgbuf, and panic buffer return-to-loader capture intact while fitting cleanly inside the 24A446 fileset __DATA hole.",
+  "All host build logs are archived under out/peridot/ios-27.0.1-24A446/peridot/logs/.",
+]
+completion = [
+  "porting.toml passes scripts/porting-record.py check.",
+  "On hardware, Advanced Logger and loader-return capture early boot checkpoints over fastboot or QR.",
+]
+limits = [
+  "Live hardware log capture has not been executed yet because no peridot device is attached.",
+]
+next_action = [
+  "Capture first-boot UEFI Advanced Logger and XNU loader-return logs from peridot hardware and record device evidence in porting.toml.",
+]
+evidence = [
+  { kind = "host", reference = "patches/xnu/loader-return.patch", command = "python3 scripts/porting-record.py check --device .", revision = "110dfa9a209af3580063e200b94cbe6a485bf5b4", result = "Validated porting.toml schema, required areas, component coverage, and host verification evidence." },
+]

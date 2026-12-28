@@ -1,0 +1,131 @@
+# UniXNU-peridot
+
+Self-contained UniXNU repository for **Xiaomi Poco F6 / Redmi Turbo 3 (`peridot`, SM8635)**,
+unifying the **4 KiB (D17AP)**, **16 KiB (D17AP)**, and **iOS 27.0.1 `24A446` (V57AP, 16 KiB)**
+ports onto a single `main` branch using the official UniXNU repository layout.
+
+中文文档请见 [README.zh-CN.md](README.zh-CN.md)。
+
+## Target Matrix
+
+| Target | OS Profile (`--os`) | Page Size (`--page-size`) | Defconfig | Role |
+| --- | --- | --- | --- | --- |
+| **V57AP 16 KiB** | `ios-27.0.1-24A446-v57ap` | `16k` | `configs/peridot_defconfig` | Default mainline (iPhone 17 donor, native 120 Hz DFPS, `mav25`) |
+| D17AP 16 KiB | `ios-27.0.1-24A446` | `16k` | `configs/peridot_d17ap_16k_defconfig` | Legacy 16 KiB target (iPhone 13 donor, `mav21`) |
+| D17AP 4 KiB | `ios-27.0.1-24A446` | `4k` | `configs/peridot_d17ap_4k_defconfig` | Legacy 4 KiB backup target (iPhone 13 donor, `mav21`) |
+
+## Repository Layout
+
+```text
+UniXNU-peridot/
+  AGENTS.md                 # Agent & maintainer invariants
+  README.md / README.zh-CN.md
+  board.toml                # Schema v2 board config (default: V57AP 16 KiB)
+  porting.toml              # Structured subsystem status & evidence links
+  components.toml           # Component catalog
+  devices.toml              # Device registry
+  feeds.toml                # External pinned source feeds (XNU, SM8550 SoC, etc.)
+  local.toml.example        # Local machine paths template (copy to gitignored local.toml)
+  proprietary-files.txt     # Declarative list of external Apple/vendor inputs (not committed)
+  unixnu                    # Official UniXNU build CLI
+  configs/                  # Target defconfig matrix (V57AP 16K, D17AP 16K, D17AP 4K, GPU)
+  dts/peridot.dts           # Board device tree source
+  profiles/arch/            # arm64 / arm64e base profiles & patches
+  profiles/os/              # ios-27.0.1-24A446 & ios-27.0.1-24A446-v57ap profiles
+  drivers/                  # In-tree kernel/UEFI driver sources
+  kits/                     # In-tree libraries/tools including kits/peridot
+  package/                  # UEFI package integration
+  patches/xnu/              # Ordered XNU patch series (including f225-f528, 16K toggle, V57AP fixes)
+  scripts/unixnu/           # Core UniXNU CLI modules
+  scripts/package.sh        # Unified multi-target packaging entrypoint
+  scripts/pre-push-check.py # Local pre-push validation gate
+  firmware/                 # Firmware manifest placeholders (no proprietary blobs)
+  evidence/                 # Concise hardware verification milestone records
+  docs/                     # Bilingual VitePress documentation (EN + ZH)
+  .github/workflows/        # CI validation workflows
+```
+
+## Standard Development & Build Workflow
+
+1. **Configure local inputs** (never commit `local.toml`):
+   ```bash
+   cp local.toml.example local.toml
+   # Edit local.toml to point to your Mu-Silicium checkout and optional IPSW path
+   ```
+2. **Validate configs, patch series, and hygiene**:
+   ```bash
+   python3 scripts/pre-push-check.py
+   ```
+3. **Inspect or build any target via `scripts/package.sh`**:
+   ```bash
+   # Default mainline: V57AP 16 KiB
+   scripts/package.sh --dry-run
+   scripts/package.sh --uefi /path/to/Mu-Silicium
+
+   # Legacy D17AP 16 KiB
+   scripts/package.sh --os ios-27.0.1-24A446 --page-size 16k --dry-run
+
+   # Legacy D17AP 4 KiB
+   scripts/package.sh --os ios-27.0.1-24A446 --page-size 4k --dry-run
+   ```
+4. **Commit conventions**: Use `feat(<area>)`, `fix(<area>)`, `docs`, `build(<area>)`, `chore`.
+
+## Unified Source Changes
+
+- **XNU patches**: Extracted cleanly from live trees into `patches/xnu/peridot-f225-f528-bringup.patch`, `patches/xnu/peridot-arm64-16k-pages.patch` (`CONFIG_XNU_ARM64_16K_PAGES`), `patches/xnu/peridot-v57ap-vm-fault-text-fixup.patch`, and `patches/xnu/peridot-v57ap-shared-region-8g.patch` (V57AP OS profile only).
+- **Baseband (`kits/peridot/PeridotBaseband.cpp`)**: Detects `/product` `unique-model` at runtime (`V57AP` -> `mav25` + `coachz-baseband=1` + `num-sim-slots=2`, else `D17AP` -> `mav21`), preserving `(__DATA, __data) == 0 B`.
+- **Historical cleanup**: Legacy `build_f*.py` scripts, `*.f*bak` files, and nested submodule `.git` pointers are excluded from this repository.
+
+## Upstream Repositories & Acknowledgments
+
+This repository builds upon and references the following upstream open-source repositories. No proprietary Apple or vendor firmware blobs or locally compiled binaries are redistributed here.
+
+### UniXNU Core, SoC & Reference Ports
+
+- [`UniXNU/UniXNU`](https://github.com/UniXNU/UniXNU) — Core build driver, CLI, profiles, patch framework, and bilingual documentation site.
+- [`UniXNU/UniXNU-sm8550-common`](https://github.com/UniXNU/UniXNU-sm8550-common) — Shared SM8550/SM8635 SoC configuration, DTSI, and XNU patches.
+- [`UniXNU/UniXNU-fuxi`](https://github.com/UniXNU/UniXNU-fuxi) (`95e69e4`) — iOS 27.0.1 (`24A446`, V57AP) native 16 KiB reference port (ADT contract, `text_fixups`, `mav25` baseband properties, CI workflows, and `pre-push-check.py` structure).
+- [`UniXNU/XnuPrelink`](https://github.com/UniXNU/XnuPrelink) (`0ac4483`) — Kernelcache fileset prelink tool and V57AP/D17AP symbol fixtures.
+- UniXNU component repositories referenced in `components.toml`:
+  [`AdrenoFirmware`](https://github.com/UniXNU/AdrenoFirmware),
+  [`AdrenoMetal`](https://github.com/UniXNU/AdrenoMetal) / `NativeMetal`,
+  [`AdrenoPM4`](https://github.com/UniXNU/AdrenoPM4),
+  [`AirNir`](https://github.com/UniXNU/AirNir),
+  [`AppleKeyStoreState`](https://github.com/UniXNU/AppleKeyStoreState),
+  [`ArmCpu`](https://github.com/UniXNU/ArmCpu),
+  [`ArmDTPlatform`](https://github.com/UniXNU/ArmDTPlatform),
+  [`ArmSmmu4K`](https://github.com/UniXNU/ArmSmmu4K),
+  [`ArmVirtPlatform`](https://github.com/UniXNU/ArmVirtPlatform),
+  [`Ath12kWifi`](https://github.com/UniXNU/Ath12kWifi),
+  [`DarwinBoot`](https://github.com/UniXNU/DarwinBoot),
+  [`GopFramebuffer`](https://github.com/UniXNU/GopFramebuffer),
+  [`QcomGeniSpi`](https://github.com/UniXNU/QcomGeniSpi),
+  [`RamBlock`](https://github.com/UniXNU/RamBlock),
+  [`ShengHidInput`](https://github.com/UniXNU/ShengHidInput),
+  [`ShengNovatekTouch`](https://github.com/UniXNU/ShengNovatekTouch),
+  [`ShengPreflight`](https://github.com/UniXNU/ShengPreflight),
+  [`ShengUfs`](https://github.com/UniXNU/ShengUfs),
+  [`SoftwareAES`](https://github.com/UniXNU/SoftwareAES),
+  [`VerifiedRoot`](https://github.com/UniXNU/VerifiedRoot),
+  [`VirtioMmioBlock`](https://github.com/UniXNU/VirtioMmioBlock),
+  [`VirtioMmioConsole`](https://github.com/UniXNU/VirtioMmioConsole).
+
+### Peridot Community & Driver References
+
+- [`hoshikv/UniXNU-peridot`](https://github.com/hoshikv/UniXNU-peridot) (`110dfa9`) — Initial `peridot` 4 KiB bring-up base.
+- [`wzy114514sb/UniXNU-peridot`](https://github.com/wzy114514sb/UniXNU-peridot) & [`kvfsrl/UniXNU-peridot`](https://github.com/kvfsrl/UniXNU-peridot) — Community `peridot` board references.
+- [`Allenwdk/NativeAdreno`](https://github.com/Allenwdk/NativeAdreno) — Adreno kernel driver reference in `components.toml`.
+- [`ONLYA/corecrypto-2023`](https://github.com/ONLYA/corecrypto-2023) — Kernel corecrypto reference in `feeds.toml`.
+
+### UEFI & Apple Open Source References
+
+- [`Project-Silicium/Mu-Silicium`](https://github.com/Project-Silicium/Mu-Silicium) (`30cadfb`) — UEFI platform firmware base for `peridot`.
+- [`microsoft/mu_basecore`](https://github.com/microsoft/mu_basecore) — EDK2 / Project Mu core in `feeds.toml`.
+- Apple OSS Distributions (`apple-oss-distributions`):
+  [`xnu`](https://github.com/apple-oss-distributions/xnu),
+  [`libplatform`](https://github.com/apple-oss-distributions/libplatform),
+  [`libdispatch`](https://github.com/apple-oss-distributions/libdispatch),
+  [`AvailabilityVersions`](https://github.com/apple-oss-distributions/AvailabilityVersions),
+  [`libpthread`](https://github.com/apple-oss-distributions/libpthread),
+  [`IOStorageFamily`](https://github.com/apple-oss-distributions/IOStorageFamily),
+  [`IOHIDFamily`](https://github.com/apple-oss-distributions/IOHIDFamily).

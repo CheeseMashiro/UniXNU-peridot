@@ -6,6 +6,8 @@ ports onto a single `main` branch using the official UniXNU repository layout.
 
 中文文档请见 [README.zh-CN.md](README.zh-CN.md)。
 
+Official porting record: [porting.toml](porting.toml) ([UniXNU porting records guide](https://unixnu.com/porting/records)).
+
 ## Target Matrix
 
 | Target | OS Profile (`--os`) | Page Size (`--page-size`) | Defconfig | Role |

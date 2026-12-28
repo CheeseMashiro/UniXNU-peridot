@@ -11,7 +11,7 @@ UniXNU repository layout (`https://unixnu.com/zh/contributing/repository`).
 | Repo layout & conventions | [Repository layout](https://unixnu.com/zh/contributing/repository), [Device repository](https://unixnu.com/zh/porting/device-repository) |
 | Targets & build workflow | [README.md](README.md), [README.zh-CN.md](README.zh-CN.md), `board.toml`, `configs/` |
 | Kernel & patches | `patches/xnu/series`, `profiles/os/*/patches/xnu/series`, `scripts/build-fileset-release-reference.py` |
-| Verification | `scripts/pre-push-check.py`, `scripts/package.sh`, `evidence/peridot-milestones.json` |
+| Verification & records | `porting.toml`, [Porting records](https://unixnu.com/porting/records), `scripts/pre-push-check.py`, `scripts/package.sh`, `evidence/` |
 
 ## Target matrix (single `main` branch)
 

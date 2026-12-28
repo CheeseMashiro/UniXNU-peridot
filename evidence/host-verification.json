@@ -1,0 +1,34 @@
+{
+  "device": "peridot",
+  "soc": "SM8635",
+  "os_profile": "ios-27.0.1-24A446-v57ap",
+  "revision": "b1abd5b1165c5e2a13aba9e4d6282dec00ccf6d3",
+  "verified_on": "2026-12-28",
+  "checks": [
+    {
+      "name": "pre-push-check",
+      "command": "python3 -B scripts/pre-push-check.py",
+      "result": "ALL PRE-PUSH CHECKS PASSED (board.toml 904/1000 B, 23 patch entries, 23 Python files, package.sh 3-target dry-run, dtc dts/peridot.dts, hygiene zero binaries/CRLF, porting-record check)"
+    },
+    {
+      "name": "xnu-round-trip-d17ap",
+      "command": "git apply <83 D17AP patches> on xnu-12377.121.6 (ac9718fb1af6)",
+      "result": "83/83 patches applied with 0 failures"
+    },
+    {
+      "name": "xnu-round-trip-v57ap",
+      "command": "git apply <85 V57AP patches> on xnu-12377.121.6 (ac9718fb1af6)",
+      "result": "85/85 patches applied with 0 failures; 14 key XNU files match live V57AP tree byte-for-byte"
+    },
+    {
+      "name": "peridot-baseband-abi",
+      "command": "cross-clang PeridotBaseband.cpp && size -m PeridotBaseband.o",
+      "result": "PASS: 718,864 B, (__DATA, __data) == 0 B, runtime V57AP mav25 + D17AP mav21 + F429 SIGTERM nudge"
+    },
+    {
+      "name": "zero-binary-audit",
+      "command": "file --mime-type across all 1,957 tracked files",
+      "result": "0 compiled/precompiled executable binaries, images, or archives; only 2 SVG logos and 8 scripts/policies/*/*.bin metadata files (3,756 B)"
+    }
+  ]
+}

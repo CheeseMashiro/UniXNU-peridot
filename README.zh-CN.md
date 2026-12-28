@@ -6,6 +6,8 @@
 
 English documentation: [README.md](README.md).
 
+官方适配记录：[porting.toml](porting.toml)（[UniXNU 官方适配记录规范](https://unixnu.com/porting/records)）。
+
 ## 目标矩阵（单一 `main` 分支）
 
 | 目标 | OS Profile (`--os`) | 页大小 (`--page-size`) | Defconfig | 定位与状态 |

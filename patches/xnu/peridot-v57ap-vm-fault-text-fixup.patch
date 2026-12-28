@@ -1,0 +1,43 @@
+diff --git a/osfmk/vm/vm_fault.c b/osfmk/vm/vm_fault.c
+--- a/osfmk/vm/vm_fault.c
++++ b/osfmk/vm/vm_fault.c
+@@ -2813,11 +2813,38 @@
+ 		if (!(f75v_mask & f75_bit)) {
+ 			extern int printf_f69v(const char *) __asm("_printf");
+ 			extern int snprintf_f69v(char *, unsigned long, const char *, ...) __asm("_snprintf");
++			extern uint32_t cs_tf_parsed_f75 __asm("_cs_text_fixup_parsed");
+ 			char f75v_b[96];
+ 			f75v_mask |= f75_bit;
+-			snprintf_f69v(f75v_b, sizeof f75v_b, "SRF75# vm_fault cs bypass pid=%d\n", f75_pid);
++			snprintf_f69v(f75v_b, sizeof f75v_b, "SRF75# vm_fault cs bypass pid=%d tf_parsed=%u\n", f75_pid, cs_tf_parsed_f75);
+ 			printf_f69v(f75v_b);
+ 		}
++#if __arm64__
++		if (!object->internal && object->alive && !object->terminating &&
++		    object->pager != NULL && object->pager_ready) {
++			struct vnode *fvnode = vnode_pager_lookup_vnode(object->pager);
++			if (fvnode != NULL) {
++				memory_object_offset_t fmo_off = m->vmp_offset + object->paging_offset;
++				uint32_t fn = cs_text_fixup_page(fvnode, fmo_off,
++				    (void *)phystokv((pmap_paddr_t)VM_PAGE_GET_PHYS_PAGE(m) << PAGE_SHIFT));
++				if (fn != 0) {
++					static int f75_tf_log = 0;
++					cache_sync_page(VM_PAGE_GET_PHYS_PAGE(m));
++					if (f75_tf_log < 32) {
++						extern int printf_f69v(const char *) __asm("_printf");
++						extern int snprintf_f69v(char *, unsigned long, const char *, ...) __asm("_snprintf");
++						extern uint32_t cs_tf_applied_f75 __asm("_cs_text_fixup_applied");
++						char tf_b[128];
++						f75_tf_log++;
++						snprintf_f69v(tf_b, sizeof tf_b,
++						    "SRF75# text-fixup applied off=0x%llx n=%u total=%u\n",
++						    (unsigned long long)fmo_off, fn, cs_tf_applied_f75);
++						printf_f69v(tf_b);
++					}
++				}
++			}
++		}
++#endif
+ 		*cs_violation = FALSE;
+ 		return KERN_SUCCESS;
+ 	}

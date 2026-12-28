@@ -1,0 +1,11 @@
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -1351,7 +1351,7 @@
+ 					segSizeEXTRADATA = trustCacheRange->length;
+ 				}
+ 			}
+-#if !(DEVELOPMENT || DEBUG)
++#if !(DEVELOPMENT || DEBUG) && !defined(BCM2837)
+ 			else {
+ 				panic("TrustCache region is in an unexpected place: %#lx > %#lx", trustCacheRegion, segLOWEST);
+ 			}

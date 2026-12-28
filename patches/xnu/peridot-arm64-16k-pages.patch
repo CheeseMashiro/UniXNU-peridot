@@ -1,0 +1,18 @@
+diff --git a/pexpert/pexpert/arm64/BCM2837.h b/pexpert/pexpert/arm64/BCM2837.h
+index 6337f12..c130a37 100644
+--- a/pexpert/pexpert/arm64/BCM2837.h
++++ b/pexpert/pexpert/arm64/BCM2837.h
+@@ -16,7 +16,13 @@
+ #define __ARM_VFP__               4
+ #define __ARM_COHERENT_CACHE__    1
+ #define __ARM_DEBUG__             7
++#if defined(XNU_ARM64_16K_PAGES) && XNU_ARM64_16K_PAGES
++/* Native 16 KiB boot page (ARM_PGSHIFT=14), 47-bit VA (T0SZ=17, T1SZ=17) */
++#undef  __ARM64_PMAP_SUBPAGE_L1__
++#define __ARM_16K_PG__            1
++#else
+ #define __ARM64_PMAP_SUBPAGE_L1__ 1
++#endif
+ #define HAS_16BIT_ASID            1 /* SM8635 supports 16-bit HW ASIDs */
+ 
+ /* Native ARMv8.1+ targets select PAN explicitly; the original A53 target has none. */

@@ -1,0 +1,834 @@
+# Peridot f128-f219 XNU platform, ASID16, SIGP recovery, 802.11 KEV cluster, USB/WPSS probe, and live profiler/user-BT patches
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1362,6 +1362,18 @@
+ 		native_touch_probe();
+ 	}
+ #endif
++	{
++		extern void peridot_usb_probe(void) __attribute__((weak_import));
++		if (peridot_usb_probe) {
++			peridot_usb_probe();
++		}
++	}
++	{
++		extern void peridot_wpss_probe(void) __attribute__((weak_import));
++		if (peridot_wpss_probe) {
++			peridot_wpss_probe();
++		}
++	}
+ 	return result;
+ }
+ 
+diff --git a/bsd/kern/kern_event.c b/bsd/kern/kern_event.c
+--- a/bsd/kern/kern_event.c
++++ b/bsd/kern/kern_event.c
+@@ -8922,12 +8922,18 @@
+ 		total_size += event_msg->dv[i].data_length;
+ 	}
+ 
+-	if (total_size > MLEN) {
++	/* IEEE 802.11 events carry a 540-byte association record (iOS 27), above
++	 * one plain mbuf's MLEN; hold them in an mbuf cluster. */
++	size_t limit = MLEN;
++	if (event_msg->vendor_code == KEV_VENDOR_APPLE && event_msg->kev_class == 6) {
++		limit = MCLBYTES;
++	}
++	if (total_size > limit) {
+ 		os_atomic_inc(&kevtstat.kes_toobig, relaxed);
+ 		return EMSGSIZE;
+ 	}
+ 
+-	m = m_get(wait, MT_DATA);
++	m = (total_size > MLEN) ? m_getcl(wait, MT_DATA, 0) : m_get(wait, MT_DATA);
+ 	if (m == 0) {
+ 		os_atomic_inc(&kevtstat.kes_nomem, relaxed);
+ 		return ENOMEM;
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -2027,6 +2027,307 @@
+ 	return PROC_RETURNED;
+ }
+ 
++
++/* PERIDOT_F201_LIVE_PROFILER */
++extern uint64_t peridot_uabt_stats[8];
++struct peridot_uabt_slot_k {
++	int32_t  pid;
++	uint32_t total;
++	uint32_t trans;
++	uint32_t af;
++	uint32_t perm;
++	uint32_t vm_calls;
++	uint64_t vm_ticks;
++	uint64_t last_pc;
++	uint64_t last_far;
++	uint64_t last_esr;
++	char     name[16];
++};
++extern struct peridot_uabt_slot_k peridot_uabt_slots[24];
++extern void peridot_task_sample_cpu_mem(void *task_ptr, uint64_t *user_ticks, uint64_t *sys_ticks,
++    uint64_t *phys_bytes, uint32_t *thr_total, uint32_t *thr_run, uint32_t *thr_wait);
++extern void srf90_sample_task_threads(void *task_ptr, void *snap_ptr);
++extern unsigned int vm_page_free_count;
++extern unsigned int vm_page_active_count;
++extern unsigned int vm_page_wire_count;
++extern int32_t memorystatus_available_pages;
++
++struct peridot_prof_proc {
++	int pid;
++	char name[20];
++	uint64_t user_ticks;
++	uint64_t sys_ticks;
++	uint64_t phys_bytes;
++	uint32_t thr_total;
++	uint32_t thr_run;
++	uint32_t thr_wait;
++};
++struct peridot_prof_ctx {
++	struct peridot_prof_proc top[16];
++	uint32_t top_cnt;
++	uint32_t proc_total;
++	struct srf90_proc_snap ui[14];
++	uint32_t ui_cnt;
++};
++
++static int
++peridot_is_ui_proc(const char *nm)
++{
++	if (!nm || !nm[0]) return 0;
++	return (strncmp(nm, "SpringBoard", 11) == 0 ||
++	    strncmp(nm, "backboardd", 10) == 0 ||
++	    strncmp(nm, "SBRenderer", 10) == 0 ||
++	    strncmp(nm, "InputUI", 7) == 0 ||
++	    strncmp(nm, "Preferences", 11) == 0 ||
++	    strncmp(nm, "MobileNotes", 11) == 0 ||
++	    strncmp(nm, "kbd", 3) == 0 ||
++	    strncmp(nm, "iconservices", 12) == 0 ||
++	    strncmp(nm, "TextInput", 9) == 0 ||
++	    strncmp(nm, "LegacyPoster", 12) == 0 ||
++	    strncmp(nm, "launchd", 7) == 0 ||
++	    strncmp(nm, "audiomxd", 8) == 0);
++}
++
++static int
++peridot_prof_cb(proc_t p, void *arg)
++{
++	struct peridot_prof_ctx *ctx = (struct peridot_prof_ctx *)arg;
++	ctx->proc_total++;
++	task_t t = proc_task(p);
++	if (t == TASK_NULL) {
++		return PROC_RETURNED;
++	}
++	const char *nm = (p->p_name[0] ? p->p_name : p->p_comm);
++	uint64_t ut = 0, st = 0, pb = 0;
++	uint32_t ttot = 0, trun = 0, twait = 0;
++	peridot_task_sample_cpu_mem((void *)t, &ut, &st, &pb, &ttot, &trun, &twait);
++	uint64_t tot = ut + st;
++
++	if (ctx->ui_cnt < 14 && peridot_is_ui_proc(nm)) {
++		struct srf90_proc_snap *sp = &ctx->ui[ctx->ui_cnt++];
++		bzero(sp, sizeof(*sp));
++		strlcpy(sp->name, nm, sizeof(sp->name));
++		sp->pid = proc_getpid(p);
++		srf90_sample_task_threads((void *)t, (void *)sp);
++	}
++
++	uint32_t slot = ctx->top_cnt;
++	if (slot >= 16) {
++		uint32_t min_i = 0;
++		uint64_t min_v = ctx->top[0].user_ticks + ctx->top[0].sys_ticks;
++		for (uint32_t i = 1; i < 16; ++i) {
++			uint64_t v = ctx->top[i].user_ticks + ctx->top[i].sys_ticks;
++			if (v < min_v) { min_v = v; min_i = i; }
++		}
++		if (tot <= min_v) {
++			return PROC_RETURNED;
++		}
++		slot = min_i;
++	} else {
++		ctx->top_cnt++;
++	}
++	struct peridot_prof_proc *e = &ctx->top[slot];
++	e->pid = proc_getpid(p);
++	strlcpy(e->name, nm, sizeof(e->name));
++	e->user_ticks = ut;
++	e->sys_ticks = st;
++	e->phys_bytes = pb;
++	e->thr_total = ttot;
++	e->thr_run = trun;
++	e->thr_wait = twait;
++	return PROC_RETURNED;
++}
++
++uint32_t
++peridot_live_profile_dump(char *out, uint32_t cap)
++{
++	if (out == NULL || cap < 64) {
++		return 0;
++	}
++	extern int snprintf_f90(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++	static struct peridot_prof_ctx ctx;
++	bzero(&ctx, sizeof(ctx));
++	uint64_t now_ms = mach_absolute_time() / 19200ULL;
++	proc_iterate(PROC_ALLPROCLIST, peridot_prof_cb, &ctx, NULL, NULL);
++
++	for (uint32_t i = 0; i < ctx.top_cnt; ++i) {
++		for (uint32_t j = i + 1; j < ctx.top_cnt; ++j) {
++			if ((ctx.top[j].user_ticks + ctx.top[j].sys_ticks) >
++			    (ctx.top[i].user_ticks + ctx.top[i].sys_ticks)) {
++				struct peridot_prof_proc tmp = ctx.top[i];
++				ctx.top[i] = ctx.top[j];
++				ctx.top[j] = tmp;
++			}
++		}
++	}
++
++	uint32_t pos = 0;
++	#define P_APPEND(...) do { \
++		if (pos + 2u < cap) { \
++			int _n = snprintf_f90(out + pos, cap - pos, __VA_ARGS__); \
++			if (_n > 0) { \
++				pos += ((uint32_t)_n < (cap - pos)) ? (uint32_t)_n : (cap - pos - 1u); \
++			} \
++		} \
++	} while (0)
++
++	P_APPEND("PROF t=%llums PROCS=%u MEM(avail=%d free=%u act=%u wire=%u)\n",
++	    (unsigned long long)now_ms,
++	    ctx.proc_total,
++	    (int)memorystatus_available_pages,
++	    vm_page_free_count, vm_page_active_count, vm_page_wire_count);
++
++	P_APPEND("TOP CPU PROCS (user+sys ms):\n");
++	for (uint32_t i = 0; i < ctx.top_cnt; ++i) {
++		struct peridot_prof_proc *p = &ctx.top[i];
++		uint64_t ums = p->user_ticks / 19200ULL;
++		uint64_t sms = p->sys_ticks / 19200ULL;
++		uint64_t rss_mb = p->phys_bytes >> 20;
++		P_APPEND("  [%2u] pid=%-4d %-16s cpu=%llums (u=%llu s=%llu) rss=%lluMB thr=%u(r=%u w=%u)\n",
++		    i, p->pid, p->name, (unsigned long long)(ums + sms),
++		    (unsigned long long)ums, (unsigned long long)sms,
++		    (unsigned long long)rss_mb, p->thr_total, p->thr_run, p->thr_wait);
++	}
++
++	uint64_t vf_ms = peridot_uabt_stats[3] / 19200ULL;
++	P_APPEND("UABT: tot=%llu fast_ok=%llu vmf=%llu(%llums) tr=%llu af=%llu perm=%llu oth=%llu\n",
++	    (unsigned long long)peridot_uabt_stats[0],
++	    (unsigned long long)peridot_uabt_stats[1],
++	    (unsigned long long)peridot_uabt_stats[2],
++	    (unsigned long long)vf_ms,
++	    (unsigned long long)peridot_uabt_stats[4],
++	    (unsigned long long)peridot_uabt_stats[5],
++	    (unsigned long long)peridot_uabt_stats[6],
++	    (unsigned long long)peridot_uabt_stats[7]);
++
++	static struct peridot_uabt_slot_k usnap[24];
++	memcpy(usnap, peridot_uabt_slots, sizeof(usnap));
++	for (int i = 0; i < 24; ++i) {
++		for (int j = i + 1; j < 24; ++j) {
++			if (usnap[j].total > usnap[i].total) {
++				struct peridot_uabt_slot_k tmp = usnap[i];
++				usnap[i] = usnap[j];
++				usnap[j] = tmp;
++			}
++		}
++	}
++	for (int i = 0; i < 12; ++i) {
++		if (usnap[i].total == 0) {
++			break;
++		}
++		P_APPEND("  uabt[%d] pid=%-4d %-15s tot=%u(tr=%u af=%u pm=%u) vmf=%u(%llums) esr=0x%llx pc=0x%llx far=0x%llx\n",
++		    i, usnap[i].pid, usnap[i].name,
++		    usnap[i].total, usnap[i].trans, usnap[i].af, usnap[i].perm,
++		    usnap[i].vm_calls,
++		    (unsigned long long)(usnap[i].vm_ticks / 19200ULL),
++		    (unsigned long long)usnap[i].last_esr,
++		    (unsigned long long)usnap[i].last_pc,
++		    (unsigned long long)usnap[i].last_far);
++	}
++
++	P_APPEND("UI THREADS (%u procs):\n", ctx.ui_cnt);
++	for (uint32_t i = 0; i < ctx.ui_cnt; ++i) {
++		struct srf90_proc_snap *u = &ctx.ui[i];
++		P_APPEND("  %s[%d] thr=%u(r=%u w=%u)", u->name, u->pid, u->total, u->run, u->wait);
++		for (uint32_t k = 0; k < u->nsnap && k < 4; ++k) {
++			P_APPEND(" t%u(st=%x,p=%d,w=%llx,c=%llx,u=%llx)",
++			    k, u->thr[k].state, u->thr[k].pri,
++			    (unsigned long long)u->thr[k].wait_ev,
++			    (unsigned long long)u->thr[k].cont,
++			    (unsigned long long)u->thr[k].upc);
++		}
++		P_APPEND("\n");
++	}
++	#undef P_APPEND
++	return pos;
++}
++
++/* PERIDOT_F203_USER_BT_DUMP */
++extern uint32_t peridot_sample_task_bt(void *task_ptr, void *out_ptr, uint32_t max_thr, uint64_t *out_slide);
++
++struct peridot_bt_thr_u {
++	uint32_t state;
++	uint32_t pri;
++	uint32_t nframes;
++	uint32_t _pad;
++	uint64_t pc;
++	uint64_t lr;
++	uint64_t fp;
++	uint64_t frames[20];
++};
++
++static struct {
++	int pid;
++	char comm[24];
++	task_t task;
++} peridot_bt_targets[12];
++
++static struct peridot_bt_thr_u peridot_bt_thrs[4];
++
++int
++peridot_user_bt_dump(char *out, uint32_t cap)
++{
++	extern int snprintf_f90(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++	if (!out || cap < 256) return 0;
++	uint32_t pos = 0;
++	uint64_t now_ms = mach_absolute_time() / 19200ULL;
++	pos += (uint32_t)snprintf_f90(out + pos, cap - pos, "USER BT t=%llums\n", (unsigned long long)now_ms);
++
++	static const char *const watch[] = {
++		"MobileNotes", "Preferences", "kbd", "InputUI",
++		"SpringBoard", "backboardd", "iconservicesagent", "SBRendererService",
++		"TextInput", "MobileSafari"
++	};
++	unsigned nt = 0;
++	proc_list_lock();
++	proc_t p;
++	LIST_FOREACH(p, &allproc, p_list) {
++		if (nt >= 12) break;
++		int match = 0;
++		for (unsigned w = 0; w < (unsigned)(sizeof(watch) / sizeof(watch[0])); ++w) {
++			if (strncmp(p->p_comm, watch[w], 15) == 0) {
++				match = 1;
++				break;
++			}
++		}
++		if (!match) continue;
++		task_t tk = proc_task(p);
++		if (!tk) continue;
++		task_reference(tk);
++		peridot_bt_targets[nt].pid = p->p_pid;
++		strlcpy(peridot_bt_targets[nt].comm, p->p_comm, sizeof(peridot_bt_targets[nt].comm));
++		peridot_bt_targets[nt].task = tk;
++		nt++;
++	}
++	proc_list_unlock();
++
++	for (unsigned i = 0; i < nt; ++i) {
++		uint64_t slide = 0;
++		uint32_t nthr = peridot_sample_task_bt(peridot_bt_targets[i].task, peridot_bt_thrs, 3, &slide);
++		task_deallocate(peridot_bt_targets[i].task);
++		peridot_bt_targets[i].task = NULL;
++		if (pos + 128 >= cap) continue;
++		pos += (uint32_t)snprintf_f90(out + pos, cap - pos, "%s[%d] slide=0x%llx (%u thr):\n",
++			peridot_bt_targets[i].comm, peridot_bt_targets[i].pid,
++			(unsigned long long)slide, nthr);
++		for (uint32_t j = 0; j < nthr && pos + 160 < cap; ++j) {
++			struct peridot_bt_thr_u *tr = &peridot_bt_thrs[j];
++			pos += (uint32_t)snprintf_f90(out + pos, cap - pos,
++				"  t%u(st=%x,p=%u) pc=%llx lr=%llx fp=%llx bt=",
++				j, tr->state, tr->pri,
++				(unsigned long long)(tr->pc & 0x0000000fffffffffULL),
++				(unsigned long long)(tr->lr & 0x0000000fffffffffULL),
++				(unsigned long long)(tr->fp & 0x0000000fffffffffULL));
++			for (uint32_t k = 0; k < tr->nframes && pos + 24 < cap; ++k) {
++				pos += (uint32_t)snprintf_f90(out + pos, cap - pos, "%s%llx",
++					k ? "," : "", (unsigned long long)tr->frames[k]);
++			}
++			pos += (uint32_t)snprintf_f90(out + pos, cap - pos, "\n");
++		}
++	}
++	return (int)pos;
++}
++
+ static void
+ srf90_dump_diag(uint32_t idx)
+ {
+diff --git a/bsd/vm/vm_unix.c b/bsd/vm/vm_unix.c
+--- a/bsd/vm/vm_unix.c
++++ b/bsd/vm/vm_unix.c
+@@ -3026,7 +3026,7 @@
+ 	}
+ 
+ 	/* some older devs have s/w page size > h/w page size, no need to support them */
+-	if (info_hdr->mwli_page_size != PAGE_SIZE && info_hdr->mwli_page_size != (4 * PAGE_SIZE)) {
++	if (info_hdr->mwli_page_size != PAGE_SIZE) {
+ 		/* no printf, since this is expected on some devices */
+ 		kr = KERN_INVALID_ARGUMENT;
+ 		goto done;
+diff --git a/osfmk/arm/cpu_common.c b/osfmk/arm/cpu_common.c
+--- a/osfmk/arm/cpu_common.c
++++ b/osfmk/arm/cpu_common.c
+@@ -430,6 +430,9 @@
+ #endif /* DEVELOPMENT || DEBUG */
+ 	}
+ 
++	/* Defined below; recovers started secondary cores stuck in SIGPdisabled. */
++	extern bool sheng_sigp_recover(cpu_data_t *target_proc);
++
+ 	if ((signal == SIGPxcall) || (signal == SIGPxcallImm)) {
+ 		uint64_t start_mabs_time, max_mabs_time, current_mabs_time;
+ 		current_mabs_time = start_mabs_time = mach_absolute_time();
+@@ -439,8 +442,11 @@
+ 		do {
+ 			current_signals = target_proc->cpu_signal;
+ 			if ((current_signals & SIGPdisabled) == SIGPdisabled) {
+-				ml_set_interrupts_enabled(interruptible);
+-				return KERN_FAILURE;
++				if (!sheng_sigp_recover(target_proc)) {
++					ml_set_interrupts_enabled(interruptible);
++					return KERN_FAILURE;
++				}
++				continue;
+ 			}
+ 			swap_success = os_atomic_cmpxchg(&target_proc->cpu_signal, current_signals & (~signal),
+ 			    current_signals | signal, release);
+@@ -482,6 +488,9 @@
+ 		do {
+ 			current_signals = target_proc->cpu_signal;
+ 			if ((current_signals & SIGPdisabled) == SIGPdisabled) {
++				if (sheng_sigp_recover(target_proc)) {
++					continue;
++				}
+ 				if (current_proc == target_proc) {
+ 					panic("cpu_signal of self while signals are disabled");
+ 				}
+@@ -916,12 +925,32 @@
+ 	hw_wait_while_equals32(__DEVOLATILE(uint32_t*, &cpu_data_ptr->cpu_signal), SIGPdisabled);
+ }
+ 
++volatile uint32_t sheng_sigp_recovered;
++
++bool
++sheng_sigp_recover(cpu_data_t *target_proc)
++{
++	if (target_proc == NULL) {
++		return false;
++	}
++	if ((os_atomic_load(&target_proc->cpu_flags, relaxed) & (InitState | StartedState)) !=
++	    (InitState | StartedState)) {
++		return false;
++	}
++	if (os_atomic_load(&target_proc->cpu_active_thread, relaxed) == NULL) {
++		return false;
++	}
++	os_atomic_andnot(&target_proc->cpu_signal, SIGPdisabled, acq_rel);
++	os_atomic_inc(&sheng_sigp_recovered, relaxed);
++	return true;
++}
++
+ void
+ assert_ml_cpu_signal_is_enabled(bool enabled)
+ {
+ 	if (enabled) {
+ 		assert((getCpuDatap()->cpu_signal & SIGPdisabled) == 0);
+-	} else {
++	} else if (os_atomic_load(&sheng_sigp_recovered, relaxed) == 0) {
+ 		assert3u(getCpuDatap()->cpu_signal, ==, SIGPdisabled);
+ 	}
+ }
+diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -11026,6 +11026,8 @@
+ 
+ 			if (wimg_bits_new == VM_WIMG_RT && wimg_bits_prev != VM_WIMG_RT) {
+ 				rt_cache_flush_pass_needed = true;
++			} else if (wimg_bits_new != wimg_bits_prev && wimg_bits_new != VM_WIMG_RT) {
++				pmap_sync_wimg(pn, wimg_bits_prev, wimg_bits_new);
+ 			}
+ 
+ 			pvh_unlock(pai);
+diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -477,6 +477,12 @@
+  *	Routine:	cpu_idle
+  *	Function:
+  */
++extern bool sheng_sigp_recover(cpu_data_t *target_proc);
++volatile uint32_t sheng_idle_sigp_cleared;
++volatile uint32_t sheng_idle_sigp_refused;
++volatile uint32_t sheng_idle_enter[8];
++volatile uint32_t sheng_idle_disallowed[8];
++
+ void __attribute__((noreturn))
+ cpu_idle(void)
+ {
+@@ -484,14 +490,27 @@
+ 	processor_t     processor = current_processor();
+ 	uint64_t        new_idle_timeout_ticks = 0x0ULL, lastPop;
+ 	bool idle_disallowed = false;
++	int cnum = cpu_data_ptr->cpu_number;
++
++	if (cnum >= 0 && cnum < 8) {
++		sheng_idle_enter[cnum]++;
++	}
+ 
+ 	if (__improbable((!idle_enable))) {
+ 		idle_disallowed = true;
+ 	} else if (__improbable(cpu_data_ptr->cpu_signal & SIGPdisabled)) {
+-		idle_disallowed = true;
++		if (sheng_sigp_recover(cpu_data_ptr)) {
++			os_atomic_inc(&sheng_idle_sigp_cleared, relaxed);
++		} else {
++			os_atomic_inc(&sheng_idle_sigp_refused, relaxed);
++			idle_disallowed = true;
++		}
+ 	}
+ 
+ 	if (__improbable(idle_disallowed)) {
++		if (cnum >= 0 && cnum < 8) {
++			sheng_idle_disallowed[cnum]++;
++		}
+ 		Idle_load_context();
+ 	}
+ 
+@@ -843,8 +862,10 @@
+ 	pmap_cpu_data_ptr->pv_free_spill_marker = NULL;
+ #if !CONFIG_SPTM
+ 	pmap_cpu_data_ptr->cpu_nested_pmap = (struct pmap *) NULL;
++#if !HAS_16BIT_ASID
+ 	bzero(&(pmap_cpu_data_ptr->cpu_sw_asids[0]), sizeof(pmap_cpu_data_ptr->cpu_sw_asids));
+ #endif
++#endif
+ #endif /* !XNU_MONITOR */
+ 	cpu_data_ptr->halt_status = CPU_NOT_HALTED;
+ #if __ARM_KERNEL_PROTECT__
+@@ -934,6 +955,10 @@
+ 
+ 		flush_dcache((vm_offset_t)&CpuDataEntries[cpu], sizeof(cpu_data_entry_t), FALSE);
+ 		flush_dcache((vm_offset_t)cpu_data_ptr, sizeof(cpu_data_t), FALSE);
++		flush_dcache((vm_offset_t)&ResetHandlerData, sizeof(ResetHandlerData), FALSE);
++		extern boot_args const_boot_args;
++		flush_dcache((vm_offset_t)&const_boot_args, sizeof(const_boot_args), FALSE);
++		flush_dcache((vm_offset_t)&cpu_ttep, sizeof(cpu_ttep), FALSE);
+ #if CONFIG_SPTM
+ 		/**
+ 		 * On SPTM devices, CTRR is configured entirely by the SPTM. Due to this, this logic
+diff --git a/osfmk/arm64/proc_reg.h b/osfmk/arm64/proc_reg.h
+--- a/osfmk/arm64/proc_reg.h
++++ b/osfmk/arm64/proc_reg.h
+@@ -1807,7 +1807,7 @@
+ 
+ #endif /* HAS_FEAT_XS */
+ 
+-#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM
++#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM || defined(BCM2837)
+ #define CACHE_ATTRINDX_RT CACHE_ATTRINDX_WRITECOMB
+ #else
+ #define CACHE_ATTRINDX_RT CACHE_ATTRINDX_POSTED_COMBINED_REORDERED
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -1962,6 +1962,76 @@
+ TUNABLE_WRITEABLE(self_restrict_mode_t, panic_on_jit_guard, "panic_on_jit_guard", SELF_RESTRICT_NONE);
+ #endif /* MACH_ASSERT */
+ 
++/* PERIDOT_F200_UABT_PROFILER */
++struct peridot_uabt_slot {
++	int32_t  pid;
++	uint32_t total;
++	uint32_t trans;
++	uint32_t af;
++	uint32_t perm;
++	uint32_t vm_calls;
++	uint64_t vm_ticks;
++	uint64_t last_pc;
++	uint64_t last_far;
++	uint64_t last_esr;
++	char     name[16];
++};
++volatile uint64_t peridot_uabt_stats[8] = {0};
++struct peridot_uabt_slot peridot_uabt_slots[24];
++
++extern int proc_selfpid(void);
++extern void proc_selfname(char *buf, int size);
++
++static struct peridot_uabt_slot *
++peridot_uabt_record(uint32_t fc, uint64_t pc, uint64_t far, uint64_t esr)
++{
++	__atomic_fetch_add(&peridot_uabt_stats[0], 1ULL, __ATOMIC_RELAXED);
++	int is_tr = is_translation_fault(fc);
++	int is_af = (fc == FSC_ACCESS_FLAG_FAULT_L1 || fc == FSC_ACCESS_FLAG_FAULT_L2 || fc == FSC_ACCESS_FLAG_FAULT_L3);
++	int is_pm = is_permission_fault(fc);
++	if (is_tr) __atomic_fetch_add(&peridot_uabt_stats[4], 1ULL, __ATOMIC_RELAXED);
++	else if (is_af) __atomic_fetch_add(&peridot_uabt_stats[5], 1ULL, __ATOMIC_RELAXED);
++	else if (is_pm) __atomic_fetch_add(&peridot_uabt_stats[6], 1ULL, __ATOMIC_RELAXED);
++	else __atomic_fetch_add(&peridot_uabt_stats[7], 1ULL, __ATOMIC_RELAXED);
++
++	int32_t pid = (int32_t)proc_selfpid();
++	struct peridot_uabt_slot *slot = NULL;
++	struct peridot_uabt_slot *min_slot = &peridot_uabt_slots[0];
++	for (unsigned i = 0; i < 24u; ++i) {
++		struct peridot_uabt_slot *s = &peridot_uabt_slots[i];
++		if (s->pid == pid && pid > 0) {
++			slot = s;
++			break;
++		}
++		if (s->pid == 0 && !slot) {
++			slot = s;
++		}
++		if (s->total < min_slot->total) {
++			min_slot = s;
++		}
++	}
++	if (!slot) slot = min_slot;
++	if (slot->pid != pid) {
++		slot->pid = pid;
++		slot->total = 0;
++		slot->trans = 0;
++		slot->af = 0;
++		slot->perm = 0;
++		slot->vm_calls = 0;
++		slot->vm_ticks = 0;
++		slot->name[0] = 0;
++		proc_selfname(slot->name, sizeof(slot->name));
++	}
++	__atomic_fetch_add(&slot->total, 1u, __ATOMIC_RELAXED);
++	if (is_tr) __atomic_fetch_add(&slot->trans, 1u, __ATOMIC_RELAXED);
++	else if (is_af) __atomic_fetch_add(&slot->af, 1u, __ATOMIC_RELAXED);
++	else if (is_pm) __atomic_fetch_add(&slot->perm, 1u, __ATOMIC_RELAXED);
++	slot->last_pc = pc;
++	slot->last_far = far;
++	slot->last_esr = esr;
++	return slot;
++}
++
+ static void
+ handle_user_abort(arm_saved_state_t *state, uint64_t esr, vm_offset_t fault_addr,
+     fault_status_t fault_code, vm_prot_t fault_type, expected_fault_handler_t expected_fault_handler)
+@@ -2017,19 +2087,33 @@
+ 			vm_fault_addr = VM_USER_STRIP_TBI(fault_addr);
+ 		}
+ 
++		struct peridot_uabt_slot *_uabt_slot = peridot_uabt_record(
++		    fault_code, (uint64_t)get_saved_state_pc(state), (uint64_t)fault_addr, (uint64_t)esr);
++
+ 		/* check to see if it is just a pmap ref/modify fault */
+ 		if (!is_translation_fault(fault_code)) {
+ 			result = arm_fast_fault(pmap,
+ 			    vm_fault_addr,
+ 			    fault_type, (fault_code == FSC_ACCESS_FLAG_FAULT_L3), TRUE);
++			if (result == KERN_SUCCESS) {
++				__atomic_fetch_add(&peridot_uabt_stats[1], 1ULL, __ATOMIC_RELAXED);
++			}
+ 		}
+ 		if (result != KERN_SUCCESS) {
+ 
+ 			{
+ 				/* We have to fault the page in */
++				uint64_t _vf_t0 = mach_absolute_time();
+ 				result = vm_fault(map, vm_fault_addr, fault_type,
+ 				    /* change_wiring */ FALSE, VM_KERN_MEMORY_NONE, THREAD_ABORTSAFE,
+ 				    /* caller_pmap */ NULL, /* caller_pmap_addr */ 0);
++				uint64_t _vf_dt = mach_absolute_time() - _vf_t0;
++				__atomic_fetch_add(&peridot_uabt_stats[2], 1ULL, __ATOMIC_RELAXED);
++				__atomic_fetch_add(&peridot_uabt_stats[3], _vf_dt, __ATOMIC_RELAXED);
++				if (_uabt_slot) {
++					__atomic_fetch_add(&_uabt_slot->vm_calls, 1u, __ATOMIC_RELAXED);
++					__atomic_fetch_add(&_uabt_slot->vm_ticks, _vf_dt, __ATOMIC_RELAXED);
++				}
+ 		{
+ 		    extern int printf_raw9(const char *s) __asm("_printf");
+ 		    extern int snprintf_real9(char *b, size_t l, const char *f, ...) __asm("_snprintf");
+diff --git a/osfmk/kern/task.c b/osfmk/kern/task.c
+--- a/osfmk/kern/task.c
++++ b/osfmk/kern/task.c
+@@ -10954,3 +10954,173 @@
+ 	}
+ 	task_unlock(t);
+ }
++
++void
++peridot_task_sample_cpu_mem(void *task_ptr, uint64_t *user_ticks, uint64_t *sys_ticks,
++    uint64_t *phys_bytes, uint32_t *thr_total, uint32_t *thr_run, uint32_t *thr_wait)
++{
++	task_t t = (task_t)task_ptr;
++	if (!t) return;
++	struct recount_times_mach tm = recount_task_times(t);
++	if (user_ticks) *user_ticks = tm.rtm_user;
++	if (sys_ticks)  *sys_ticks  = tm.rtm_system;
++	if (phys_bytes) *phys_bytes = get_task_phys_footprint(t);
++	if (thr_total)  *thr_total  = (uint32_t)t->thread_count;
++	if (thr_run)    *thr_run    = 0;
++	if (thr_wait)   *thr_wait   = 0;
++	if ((thr_run || thr_wait) && task_lock_try(t)) {
++		thread_t th;
++		unsigned seen = 0;
++		queue_iterate(&t->threads, th, thread_t, task_threads) {
++			if (seen++ >= 64) break;
++			spl_t s = splsched();
++			if (!simple_lock_try(&th->sched_lock, &thread_lck_grp)) {
++				splx(s);
++				continue;
++			}
++			unsigned st = (unsigned)th->state;
++			if (thr_run && (st & TH_RUN))   (*thr_run)++;
++			if (thr_wait && (st & TH_WAIT)) (*thr_wait)++;
++			thread_unlock(th);
++			splx(s);
++		}
++		task_unlock(t);
++	}
++}
++
++/* PERIDOT_F203_USER_BT: safe lock-free 10-frame userspace backtrace via vm_map_read_user */
++extern kern_return_t vm_map_read_user(vm_map_t map, vm_map_address_t src_addr, void *dst_p, vm_size_t size);
++
++struct peridot_bt_thr_k {
++	uint32_t state;
++	uint32_t pri;
++	uint32_t nframes;
++	uint32_t _pad;
++	uint64_t pc;
++	uint64_t lr;
++	uint64_t fp;
++	uint64_t frames[20];
++};
++
++uint32_t
++peridot_sample_task_bt(void *task_ptr, void *out_ptr, uint32_t max_thr, uint64_t *out_slide)
++{
++	/* PERIDOT_F205_FROZEN_BT20: briefly suspend task if any thread is TH_RUN for zero-tear 20-frame user BT */
++	task_t t = (task_t)task_ptr;
++	struct peridot_bt_thr_k *out = (struct peridot_bt_thr_k *)out_ptr;
++	if (!t || !out || max_thr == 0) {
++		return 0;
++	}
++	if (max_thr > 4) {
++		max_thr = 4;
++	}
++
++	/* Pass 1: quick non-blocking scan to see which threads are currently TH_RUN */
++	uint64_t run_mask = 0;
++	if (!task_lock_try(t)) {
++		return 0;
++	}
++	thread_t th;
++	unsigned seen = 0;
++	queue_iterate(&t->threads, th, thread_t, task_threads) {
++		if (seen >= 64) {
++			break;
++		}
++		spl_t s = splsched();
++		if (simple_lock_try(&th->sched_lock, &thread_lck_grp)) {
++			if ((th->state & TH_RUN) != 0) {
++				run_mask |= (1ULL << seen);
++			}
++			thread_unlock(th);
++		}
++		splx(s);
++		seen++;
++	}
++	task_unlock(t);
++
++	/* Briefly freeze the task ONLY if a thread is actively running (so upcb & user stack cannot tear) */
++	bool did_suspend = false;
++	if (run_mask != 0 && t != kernel_task && t != current_task()) {
++		if (task_suspend_internal(t) == KERN_SUCCESS) {
++			did_suspend = true;
++		}
++	}
++
++	uint32_t n = 0;
++	if (task_lock_try(t)) {
++		if (out_slide) {
++			*out_slide = t->task_shared_region_slide;
++		}
++		seen = 0;
++		queue_iterate(&t->threads, th, thread_t, task_threads) {
++			if (seen >= 64 || n >= max_thr) {
++				break;
++			}
++			spl_t s = splsched();
++			if (!simple_lock_try(&th->sched_lock, &thread_lck_grp)) {
++				splx(s);
++				seen++;
++				continue;
++			}
++			unsigned st = (unsigned)th->state;
++			bool was_run = ((run_mask & (1ULL << seen)) != 0);
++			if (seen == 0 || was_run || (st & TH_RUN) != 0) {
++				struct peridot_bt_thr_k *dst = &out[n++];
++				dst->state = was_run ? (st | TH_RUN | 0x8000u) : st;
++				dst->pri = (uint32_t)th->sched_pri;
++				dst->nframes = 0;
++				dst->_pad = 0;
++#if defined(__arm64__)
++				if (th->machine.upcb) {
++					dst->pc = (uint64_t)get_saved_state_pc(th->machine.upcb);
++					dst->lr = (uint64_t)get_saved_state_lr(th->machine.upcb);
++					dst->fp = (uint64_t)get_saved_state_fp(th->machine.upcb);
++				} else {
++					dst->pc = dst->lr = dst->fp = 0;
++				}
++#else
++				dst->pc = dst->lr = dst->fp = 0;
++#endif
++			}
++			thread_unlock(th);
++			splx(s);
++			seen++;
++		}
++		task_unlock(t);
++	}
++
++	/* Walk user FP chains OUTSIDE task_lock and sched_lock while task is cleanly frozen */
++	vm_map_t map = get_task_map_reference(t);
++	if (map) {
++		for (uint32_t i = 0; i < n; ++i) {
++			uint64_t cur_fp = out[i].fp & 0x0000000fffffffffULL;
++			uint32_t nf = 0;
++			for (uint32_t d = 0; d < 20u; ++d) {
++				if (cur_fp < 0x100000000ULL || cur_fp > 0x700000000ULL || (cur_fp & 7ULL) != 0) {
++					break;
++				}
++				uint64_t pair[2] = {0, 0};
++				if (vm_map_read_user(map, (vm_map_address_t)cur_fp, pair, sizeof(pair)) != KERN_SUCCESS) {
++					break;
++				}
++				uint64_t next_fp = pair[0] & 0x0000000fffffffffULL;
++				uint64_t ret_lr  = pair[1] & 0x0000000fffffffffULL;
++				if (ret_lr < 0x100000000ULL) {
++					break;
++				}
++				out[i].frames[nf++] = ret_lr;
++				if (next_fp <= cur_fp || (next_fp - cur_fp) > 0x1000000ULL) {
++					break;
++				}
++				cur_fp = next_fp;
++			}
++			out[i].nframes = nf;
++		}
++		vm_map_deallocate(map);
++	}
++
++	if (did_suspend) {
++		task_resume_internal(t);
++	}
++	return n;
++}
+diff --git a/pexpert/pexpert/arm64/BCM2837.h b/pexpert/pexpert/arm64/BCM2837.h
+--- a/pexpert/pexpert/arm64/BCM2837.h
++++ b/pexpert/pexpert/arm64/BCM2837.h
+@@ -17,6 +17,7 @@
+ #define __ARM_COHERENT_CACHE__    1
+ #define __ARM_DEBUG__             7
+ #define __ARM64_PMAP_SUBPAGE_L1__ 1
++#define HAS_16BIT_ASID            1 /* SM8635 supports 16-bit HW ASIDs */
+ 
+ /* Native ARMv8.1+ targets select PAN explicitly; the original A53 target has none. */
+ #if defined(XNU_NATIVE_PAN) && XNU_NATIVE_PAN

@@ -1,0 +1,4080 @@
+# Peridot tree state: the hand edits that lived only inside the built
+# fileset-reference source tree. Regenerated mechanically from
+#   diff(.cache/xnu-work, build/xnu/fileset-reference/source)
+# after the 75 upstream series patches had been applied, so it MUST stay last in
+# this series. Without it a re-prepare() would silently rebuild XNU without the
+# RELEASE-path fixes below (owner trust cache mount, 4K link map, Darwin 26
+# spawnattr, iOS 27 wallpaper overlay, native Adreno grant, edge-tip dispatch...).
+# EXTERNAL_HEADERS/ is produced by scripts/prepare-xnu-source.py, not here.
+diff --git a/SETUP/kextsymboltool/kextsymboltool.c b/SETUP/kextsymboltool/kextsymboltool.c
+--- a/SETUP/kextsymboltool/kextsymboltool.c
++++ b/SETUP/kextsymboltool/kextsymboltool.c
+@@ -98,6 +98,12 @@
+ 	ToolError err;
+ 
+ 	if (offset != lseek(fd, offset, SEEK_SET)) {
++		struct stat st;
++		/* Linux lseek() returns 0 on character devices such as the
++		 * /dev/null that check_all_exports writes to; not an error. */
++		if (0 == fstat(fd, &st) && S_ISCHR(st.st_mode)) {
++			return kErrorNone;
++		}
+ 		err = kErrorDiskFull;
+ 	} else {
+ 		err = kErrorNone;
+diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -149,6 +149,18 @@
+ 	}
+ #endif
+ 	pid = proc_pid(proc);
++	if (pid == 1) {
++		extern int printf_rawS(const char *s) __asm("_printf");
++		extern int snprintf_realS(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		static unsigned _sc_n = 0;
++		char _b[160];
++		unsigned _k = ++_sc_n;
++		if (_k <= 400) {
++			snprintf_realS(_b, sizeof _b, "SI#%u c=%u\n",
++			    _k, (unsigned)code, (int)pid, proc->p_comm);
++			printf_rawS(_b);
++		}
++	}
+ 
+ #ifdef CONFIG_IOCOUNT_TRACE
+ 	uthread->uu_iocount = 0;
+@@ -179,6 +191,23 @@
+ 
+ 	AUDIT_SYSCALL_ENTER(code, proc, uthread);
+ 	error = (*(callp->sy_call))(proc, &uthread->uu_arg[0], &(uthread->uu_rval[0]));
++	if (pid == 1) {
++		extern int printf_rawX(const char *s) __asm("_printf");
++		extern int snprintf_realX(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		static unsigned _sx_n = 0;
++		char _b[208];
++		unsigned _k = ++_sx_n;
++		if (_k <= 400) {
++			char _p[112]; size_t _pl = 0;
++			_p[0] = 0;
++			if ((code == 5 || code == 277) && uthread->uu_arg[0] != 0) {
++				if (copyinstr((user_addr_t)uthread->uu_arg[0], _p, sizeof _p, &_pl) != 0) { _p[0] = 0; }
++			}
++			snprintf_realX(_b, sizeof _b, "SX#%u c=%u e=%d r=%lld p=%s\n",
++			    _k, (unsigned)code, error, (long long)uthread->uu_rval[0], _p);
++			printf_rawX(_b);
++		}
++	}
+ 	AUDIT_SYSCALL_EXIT(code, proc, uthread, error);
+ 
+ #if CONFIG_MACF
+@@ -247,6 +276,26 @@
+ 	regs = find_user_regs(thread_act);
+ 	code = uthread->syscall_code;
+ 	callp = (code >= nsysent) ? &sysent[SYS_invalid] : &sysent[code];
++	if (proc_getpid(proc) == 1) {
++		extern int printf_rawR(const char *s) __asm("_printf");
++		extern int snprintf_realR(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		static unsigned _sr_n = 0;
++		char _b[220];
++		unsigned _k = ++_sr_n;
++		if (_k <= 400) {
++			char _p[120];
++			size_t _pl = 0;
++			_p[0] = 0;
++			if ((code == 5 || code == 277) && uthread->uu_arg[0] != 0) {
++				if (copyinstr((user_addr_t)uthread->uu_arg[0], _p, sizeof _p, &_pl) != 0) {
++					_p[0] = 0;
++				}
++			}
++			snprintf_realR(_b, sizeof _b, "SO#%u c=%u e=%d r=%lld p=%s\n",
++			    _k, (unsigned)code, error, (long long)uthread->uu_rval[0], _p);
++			printf_rawR(_b);
++		}
++	}
+ 
+ #if CONFIG_DTRACE
+ 	if (callp->sy_call == dtrace_systrace_syscall) {
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -482,7 +482,7 @@
+  * of the tro_ucred field so that the uthread structure can be
+  * used like any other.
+  */
+-#if DEVELOPMENT || DEBUG
++#if (DEVELOPMENT || DEBUG) || (defined(XNU_NATIVE_LEGACY_DISPLAY) && XNU_NATIVE_LEGACY_DISPLAY)
+ extern kern_return_t OSKextLoadKextWithIdentifier(const char *identifier);
+ volatile int native_apfs_load_status = -1;
+ volatile uint32_t native_apfs_registered = 0;
+@@ -558,12 +558,14 @@
+ 		native_legacy_display_probe();
+ 	}
+ #endif
++#if DEVELOPMENT || DEBUG
+ 	int client_probe = 0;
+ 	if (native_mobile_graphics_load_status == 0 &&
+ 	    PE_parse_boot_argn("offline-mobile-graphics-client", &client_probe, sizeof(client_probe)) && client_probe) {
+ 		extern void native_mobile_graphics_client_probe(void);
+ 		native_mobile_graphics_client_probe();
+ 	}
++#endif
+ }
+ #endif
+ 
+@@ -798,7 +800,7 @@
+ 	extern void native_source_storage_start(void) __attribute__((weak_import));
+ 	if (&native_source_storage_start)
+ 		native_source_storage_start();
+-#if DEVELOPMENT || DEBUG
++#if (DEVELOPMENT || DEBUG) || (defined(XNU_NATIVE_LEGACY_DISPLAY) && XNU_NATIVE_LEGACY_DISPLAY)
+ 	native_apfs_load_probe();
+ 	native_mobile_graphics_load_probe();
+ 	native_iogpu_load_probe();
+@@ -860,10 +862,10 @@
+ 	bsd_init_kprintf("calling aio_init\n");
+ 	aio_init();
+ 
+-	pthread_init();
++		pthread_init();
+ 	/* POSIX Shm and Sem */
+ 	bsd_init_kprintf("calling pshm_cache_init\n");
+-	pshm_cache_init();
++		pshm_cache_init();
+ 	bsd_init_kprintf("calling psem_cache_init\n");
+ 	psem_cache_init();
+ 
+@@ -1243,6 +1245,10 @@
+ 	check_for_failure_injection(XNU_STAGE_BSD_INIT_END);
+ #endif
+ 
++	{
++		extern int printf_raw4(const char *s) __asm("_printf");
++		printf_raw4("UTBT bsd_init reached end\n");
++	}
+ 	bsd_init_kprintf("done\n");
+ }
+ 
+@@ -1275,18 +1281,24 @@
+ void
+ bsdinit_task(void)
+ {
++	extern int printf_raw5(const char *s) __asm("_printf");
+ 	proc_t p = current_proc();
+ 
++	printf_raw5("BITASK entered\n");
+ 	process_name("init", p);
++	printf_raw5("BITASK named init\n");
+ 
+ 	/* Set up exception-to-signal reflection */
+ 	ux_handler_setup();
++	printf_raw5("BITASK ux_handler_setup done\n");
+ 
+ #if CONFIG_MACF
+ 	mac_cred_label_associate_user(proc_ucred_unsafe(p)); /* in init */
+ #endif
+ 
++	printf_raw5("BITASK before vm_init_before_launchd\n");
+ 	vm_init_before_launchd();
++	printf_raw5("BITASK vm_init_before_launchd done\n");
+ 
+ #if CONFIG_XNUPOST
+ 	int result = bsd_list_tests();
+@@ -1298,7 +1310,9 @@
+ 
+ 	bsd_init_kprintf("bsd_do_post - done");
+ 
++	printf_raw5("BITASK calling load_init_program\n");
+ 	load_init_program(p);
++	printf_raw5("BITASK load_init_program returned\n");
+ 	lock_trace = 1;
+ }
+ 
+@@ -1320,12 +1334,27 @@
+ 	}
+ 
+ 	kern_return_t result = IOKitBSDInit();
+-#if (DEVELOPMENT || DEBUG) && defined(XNU_NATIVE_LEGACY_DISPLAY) && XNU_NATIVE_LEGACY_DISPLAY
++#if defined(XNU_NATIVE_LEGACY_DISPLAY) && XNU_NATIVE_LEGACY_DISPLAY
+ 	/* The original IOSurface personality requires the genuine IOBSD resource.
+ 	 * The default-off framebuffer instrument may start only after publication.
+ 	 */
+ 	extern void native_legacy_display_late_probe(void);
++	extern volatile uint32_t native_legacy_stage, native_legacy_parent_match, native_legacy_init_result;
++	extern volatile uint32_t native_legacy_surface_found, native_legacy_dt_attached, native_legacy_start_result;
++	extern volatile int native_legacy_meta_status, native_legacy_surface_status;
++	extern volatile uint64_t native_legacy_video_base, native_legacy_video_bytes;
+ 	native_legacy_display_late_probe();
++	{
++		extern void peridot_gpu_probe(void) __attribute__((weak_import));
++		if (peridot_gpu_probe) {
++			peridot_gpu_probe();
++		}
++	}
++	printf("peridot-display: mg=%d stage=%u meta=%d parent=%u init=%u surf=%d/%u dt=%u start=%u fb=%#llx(%#llx)\n",
++	    native_mobile_graphics_load_status, native_legacy_stage, native_legacy_meta_status,
++	    native_legacy_parent_match, native_legacy_init_result, native_legacy_surface_status,
++	    native_legacy_surface_found, native_legacy_dt_attached, native_legacy_start_result,
++	    (unsigned long long)native_legacy_video_base, (unsigned long long)native_legacy_video_bytes);
+ #endif
+ #if defined(XNU_PERIDOT_TOUCH) && XNU_PERIDOT_TOUCH
+ 	extern void native_touch_probe(void) __attribute__((weak_import));
+@@ -1387,9 +1416,23 @@
+ 	 * inheriting either task characteristics or memory from the kernel;
+ 	 */
+ 	thread = cloneproc(TASK_NULL, NULL, kernproc, CLONEPROC_INITPROC);
++	{
++		extern int snprintf_real4(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		extern int printf_raw4(const char *s) __asm("_printf");
++		char _b[160];
++		snprintf_real4(_b, sizeof _b, "UTBT cloned thread=%p\n", (void *)thread);
++		printf_raw4(_b);
++	}
+ 
+ 	/* Hold the reference as it will be dropped during shutdown */
+ 	initproc = proc_find(1);
++	{
++		extern int snprintf_real4(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		extern int printf_raw4(const char *s) __asm("_printf");
++		char _b[160];
++		snprintf_real4(_b, sizeof _b, "UTBT initproc=%p\n", (void *)initproc);
++		printf_raw4(_b);
++	}
+ #if __PROC_INTERNAL_DEBUG
+ 	if (initproc == PROC_NULL) {
+ 		panic("bsd_utaskbootstrap: initproc not set");
+@@ -1415,6 +1458,10 @@
+ 	ipc_task_enable(task);
+ 
+ 	task_clear_return_wait(task, TCRW_CLEAR_ALL_WAIT);
++	{
++		extern int printf_raw4(const char *s) __asm("_printf");
++		printf_raw4("UTBT utaskbootstrap done\n");
++	}
+ }
+ 
+ static void
+diff --git a/bsd/kern/kern_cs.c b/bsd/kern/kern_cs.c
+--- a/bsd/kern/kern_cs.c
++++ b/bsd/kern/kern_cs.c
+@@ -254,6 +254,26 @@
+ 
+ 	p = current_proc();
+ 
++	/* f75 bring-up: generalize f69 cs_invalid_page bypass from pid==1 to all
++	 * userspace processes (pid >= 1) so child processes like fsck are not
++	 * CS_KILLED on 4KiB bring-up page validation. */
++	if (proc_getpid(p) >= 1) {
++		static int f75c_cnt = 0;
++		if (f75c_cnt < 4) {
++			extern int printf_f75c(const char *) __asm("_printf");
++			extern int snprintf_f75c(char *, unsigned long, const char *, ...) __asm("_snprintf");
++			char f75c_b[96];
++			f75c_cnt++;
++			snprintf_f75c(f75c_b, sizeof f75c_b, "SRF75# cs_invalid_page allow pid=%d vaddr=0x%llx\n",
++			    proc_getpid(p), (unsigned long long)vaddr);
++			printf_f75c(f75c_b);
++		}
++		if (cs_killed) {
++			*cs_killed = FALSE;
++		}
++		return 0;
++	}
++
+ 	if (verbose) {
+ 		printf("CODE SIGNING: cs_invalid_page(0x%llx): p=%d[%s]\n",
+ 		    vaddr, proc_getpid(p), p->p_comm);
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -912,6 +912,18 @@
+ 		}
+ 	}
+ 
++	{
++		static int _epbt_cnt = 0;
++		if (_epbt_cnt < 3) {
++			_epbt_cnt++;
++			extern int printf_raw7(const char *s) __asm("_printf");
++			extern int snprintf_real7(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++			char _b[200];
++			snprintf_real7(_b, sizeof _b, "EPBT setentrypoint thread=%p entry=%p\n",
++			    (void *)thread, (void *)result->entry_point);
++			printf_raw7(_b);
++		}
++	}
+ 	thread_setentrypoint(thread, result->entry_point);
+ 
+ 	return KERN_SUCCESS;
+@@ -4332,6 +4344,39 @@
+  *		Handle posix_spawnattr_t
+  *		Handle posix_spawn_file_actions_t
+  */
++/*
++ * Darwin 26 libsystem passes a 0x100-byte struct _posix_spawnattr; fields after
++ * psa_launch_type shifted by 8 bytes compared to XNU 12377's struct.
++ */
++#define PSA_DARWIN26_SIZE       0x100
++#define PSA_DARWIN26_HEAD       0xc8
++_Static_assert(sizeof(struct _posix_spawnattr) != PSA_DARWIN26_SIZE, "native and Darwin 26 spawn attributes need distinct sizes");
++_Static_assert(offsetof(struct _posix_spawnattr, psa_sec_flags) == 0xaa, "native psa_sec_flags moved");
++_Static_assert(offsetof(struct _posix_spawnattr, psa_crash_count) == 0xac, "native psa_crash_count moved");
++_Static_assert(offsetof(struct _posix_spawnattr, psa_conclave_mem_limit) == 0xbc, "native psa_conclave_mem_limit moved");
++
++static int
++psa_from_darwin26(user_addr_t attrp, struct _posix_spawnattr *psa)
++{
++	uint8_t raw[PSA_DARWIN26_HEAD];
++	uint32_t word;
++	int error;
++
++	if ((error = copyin(attrp, raw, sizeof(raw))) != 0) {
++		return error;
++	}
++	bzero(psa, offsetof(struct _posix_spawnattr, psa_ports));
++	memcpy(psa, raw, offsetof(struct _posix_spawnattr, psa_sec_flags));
++	memcpy(&word, raw + 0xac, sizeof(word));
++	psa->psa_sec_flags = (uint16_t)word;
++	memcpy(&psa->psa_crash_count, raw + 0xb4, sizeof(psa->psa_crash_count));
++	memcpy(&psa->psa_throttle_timeout, raw + 0xb8, sizeof(psa->psa_throttle_timeout));
++	memcpy(&psa->psa_kqworkloop_soft_limit, raw + 0xbc, sizeof(psa->psa_kqworkloop_soft_limit));
++	memcpy(&psa->psa_kqworkloop_hard_limit, raw + 0xc0, sizeof(psa->psa_kqworkloop_hard_limit));
++	memcpy(&psa->psa_conclave_mem_limit, raw + 0xc4, sizeof(psa->psa_conclave_mem_limit));
++	return 0;
++}
++
+ int
+ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
+ {
+@@ -4452,7 +4497,11 @@
+ 			 * This is a bit fragile: <rdar://problem/16427422>
+ 			 */
+ 
+-			if ((error = copyin(px_args.attrp, &px_sa, px_sa_offset)) != 0) {
++			if (px_args.attr_size == PSA_DARWIN26_SIZE) {
++				if ((error = psa_from_darwin26(px_args.attrp, &px_sa)) != 0) {
++					goto bad;
++				}
++			} else if ((error = copyin(px_args.attrp, &px_sa, px_sa_offset)) != 0) {
+ 				goto bad;
+ 			}
+ 
+@@ -7944,7 +7993,7 @@
+  *		initproc might be different.
+  */
+ #if defined(XNU_OWNER_CACHE_MOUNT) && XNU_OWNER_CACHE_MOUNT
+-#if !DEVELOPMENT && !DEBUG
++#if 0 /* peridot: RELEASE XNU carries owner cache mount for iOS 27.0.1 prelinked kexts */
+ #error The offline owner cache mount is a development instrument
+ #endif
+ extern int native_verified_block_volume_device(const char *, dev_t *, char *, size_t);
+@@ -7952,6 +8001,7 @@
+ extern int native_owner_publish_boot_manifest(dev_t, const char *, dev_t, const char *);
+ #endif
+ #if defined(XNU_OWNER_CACHE_STARTUP) && XNU_OWNER_CACHE_STARTUP
++extern uint64_t dyld_flags;
+ extern void commpage_update_dyld_flags(uint64_t);
+ volatile uint64_t native_owner_cache_dyld_flags = 0;
+ #endif
+@@ -8139,6 +8189,8 @@
+ volatile int native_gpu_addon2_status = -1;
+ volatile int native_gpu_addon3_stage = 0;
+ volatile int native_gpu_addon3_status = -1;
++volatile int native_gpu_addon5_stage = 0;
++volatile int native_gpu_addon5_status = -1;
+ static void
+ native_gpu_addon_mount(proc_t p, user_addr_t scratch, user_addr_t offset, const char *source, size_t source_size,
+     const char *point, size_t point_size, const char *visible, const char *own, volatile int *stage, volatile int *status)
+@@ -8584,16 +8636,26 @@
+ 	native_gpu_addon_mount(p, scratch, 0x600, daemons_source, sizeof(daemons_source), daemons_point, sizeof(daemons_point),
+ 	    "/System/Library/LaunchDaemons/com.apple.backboardd.plist",
+ 	    "/System/Library/LaunchDaemons/org.blu-sharky.adrenoprobed.plist", &native_gpu_addon2_stage, &native_gpu_addon2_status);
+-	/* The default iPadOS 17 wallpaper's layered animation with PNG images in place of its HEIC ones (no hardware HEVC decoder here).
+-	 * The overlay carries the animation's documents and the PNG images; the sealed assets directory stays visible below it. */
++	/* The default iOS 27 (iPhone14,5 / D17AP, 390w-844h@3x~iphone) wallpaper's Background and Floating layered animations
++	 * with PNG images in place of HEIC ones (no hardware HEVC decoder here). Both point strings fit within the 0xE0-byte
++	 * scratch window (167 B and 165 B) and share offset 0x800 sequentially after mount() completes. */
+ 	static const char wallpaper_source[] = "/private/var/ngpu/wallpaper",
+-	    wallpaper_point[] = "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/"
+-	    "7570.iPadOS_17_Flat-1024w-1366h@2x~ipad.wallpaper/7570.iPadOS_17_Flat_Background-1024w-1366h@2x~ipad.ca";
++	    wallpaper_point[] = "/Library/Wallpaper/Collections/iOS_17~iphone.wallpaperCollection/Wallpapers/"
++	    "7565.iOS_17-390w-844h@3x~iphone.wallpaper/7565.iOS_17_Background-390w-844h@3x~iphone.ca";
+ 	native_gpu_addon_mount(p, scratch, 0x800, wallpaper_source, sizeof(wallpaper_source), wallpaper_point, sizeof(wallpaper_point),
+-	    "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/7570.iPadOS_17_Flat-1024w-1366h@2x~ipad.wallpaper/"
+-	    "7570.iPadOS_17_Flat_Background-1024w-1366h@2x~ipad.ca/assets/J120.HEIC",
+-	    "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/7570.iPadOS_17_Flat-1024w-1366h@2x~ipad.wallpaper/"
+-	    "7570.iPadOS_17_Flat_Background-1024w-1366h@2x~ipad.ca/J120.png", &native_gpu_addon3_stage, &native_gpu_addon3_status);
++	    "/Library/Wallpaper/Collections/iOS_17~iphone.wallpaperCollection/Wallpapers/7565.iOS_17-390w-844h@3x~iphone.wallpaper/"
++	    "7565.iOS_17_Background-390w-844h@3x~iphone.ca/assets/Background Light.HEIC",
++	    "/Library/Wallpaper/Collections/iOS_17~iphone.wallpaperCollection/Wallpapers/7565.iOS_17-390w-844h@3x~iphone.wallpaper/"
++	    "7565.iOS_17_Background-390w-844h@3x~iphone.ca/Background-Light.png", &native_gpu_addon3_stage, &native_gpu_addon3_status);
++	static const char wallpaper_floating_source[] = "/private/var/ngpu/wallpaper-floating",
++	    wallpaper_floating_point[] = "/Library/Wallpaper/Collections/iOS_17~iphone.wallpaperCollection/Wallpapers/"
++	    "7565.iOS_17-390w-844h@3x~iphone.wallpaper/7565.iOS_17_Floating-390w-844h@3x~iphone.ca";
++	native_gpu_addon_mount(p, scratch, 0xe00, wallpaper_floating_source, sizeof(wallpaper_floating_source),
++	    wallpaper_floating_point, sizeof(wallpaper_floating_point),
++	    "/Library/Wallpaper/Collections/iOS_17~iphone.wallpaperCollection/Wallpapers/7565.iOS_17-390w-844h@3x~iphone.wallpaper/"
++	    "7565.iOS_17_Floating-390w-844h@3x~iphone.ca/assets/Blue Light.HEIC",
++	    "/Library/Wallpaper/Collections/iOS_17~iphone.wallpaperCollection/Wallpapers/7565.iOS_17-390w-844h@3x~iphone.wallpaper/"
++	    "7565.iOS_17_Floating-390w-844h@3x~iphone.ca/Blue-Light.png", &native_gpu_addon5_stage, &native_gpu_addon5_status);
+ 	native_cryptex_os_view(p, scratch);
+ 	native_gestalt_cache_drop(p, scratch);
+ 	native_ls_store_drop(p, scratch);
+@@ -8904,6 +8966,380 @@
+ 		kfree_data(path, MAXPATHLEN);
+ 	}
+ 	vnode_put(vp);
++}
++
++static int
++native_peridot_mkdir(proc_t p, user_addr_t scratch, const char *path, int mode, uid_t uid, gid_t gid)
++{
++	struct mkdir_args request = {.path = scratch + 0xa00, .mode = mode};
++	int32_t result = 0;
++	int error = copyout(path, request.path, strlen(path) + 1);
++	if (!error) {
++		error = mkdir(p, &request, &result);
++	}
++	if (error == EEXIST) {
++		error = 0;
++	}
++	if (!error) {
++		vnode_t vp = NULLVP;
++		if (!vnode_lookup(path, VNODE_LOOKUP_NOFOLLOW, &vp, vfs_context_current())) {
++			struct vnode_attr va;
++			VATTR_INIT(&va);
++			VATTR_SET(&va, va_mode, mode);
++			if (uid != (uid_t)-1) {
++				VATTR_SET(&va, va_uid, uid);
++			}
++			if (gid != (gid_t)-1) {
++				VATTR_SET(&va, va_gid, gid);
++			}
++			(void)vnode_setattr(vp, &va, vfs_context_current());
++			vnode_put(vp);
++		}
++	}
++	return error;
++}
++
++static int
++native_peridot_copy_file(vnode_t source, const char *path, int mode, uid_t uid, gid_t gid, uint8_t *buffer, uint32_t chunk, vfs_context_t ctx)
++{
++	int error = VNOP_OPEN(source, FREAD, ctx);
++	if (error) return error;
++	vnode_t vp = NULLVP;
++	error = vnode_open(path, O_CREAT | O_TRUNC | FWRITE | O_NOFOLLOW, mode, 0, &vp, ctx);
++	for (off_t at = 0; !error;) {
++		int resid = 0;
++		error = vn_rdwr(UIO_READ, source, (caddr_t)buffer, (int)chunk, at, UIO_SYSSPACE, IO_NOAUTH,
++		    vfs_context_ucred(ctx), &resid, vfs_context_proc(ctx));
++		int len = (int)chunk - resid;
++		if (error || !len) break;
++		error = vn_rdwr(UIO_WRITE, vp, (caddr_t)buffer, len, at, UIO_SYSSPACE, IO_NOAUTH | IO_UNIT,
++		    vfs_context_ucred(ctx), &resid, vfs_context_proc(ctx));
++		if (!error && resid) error = EIO;
++		at += len;
++	}
++	if (vp) {
++		if (!error) {
++			struct vnode_attr va;
++			VATTR_INIT(&va);
++			VATTR_SET(&va, va_mode, mode);
++			if (uid != (uid_t)-1) {
++				VATTR_SET(&va, va_uid, uid);
++			}
++			if (gid != (gid_t)-1) {
++				VATTR_SET(&va, va_gid, gid);
++			}
++			(void)vnode_setattr(vp, &va, ctx);
++		}
++		int close_err = vnode_close(vp, FWRITE, ctx);
++		if (!error) error = close_err;
++	}
++	VNOP_CLOSE(source, FREAD, ctx);
++	return error;
++}
++
++static int
++native_peridot_copy_symlink(proc_t p, user_addr_t scratch, vnode_t source, const char *dst_path, vfs_context_t ctx)
++{
++	char target[512];
++	uio_t uio = uio_create(1, 0, UIO_SYSSPACE, UIO_READ);
++	if (!uio) return ENOMEM;
++	uio_addiov(uio, CAST_USER_ADDR_T(target), sizeof(target) - 1);
++	int error = VNOP_READLINK(source, uio, ctx);
++	size_t len = (sizeof(target) - 1) - (size_t)uio_resid(uio);
++	uio_free(uio);
++	if (error || len == 0 || len >= sizeof(target)) return error ? error : EINVAL;
++	target[len] = '\0';
++	struct symlink_args args = {.path = scratch + 0x600, .link = scratch + 0xa00};
++	int32_t result = 0;
++	if ((error = copyout(target, args.path, len + 1)) ||
++	    (error = copyout(dst_path, args.link, strlen(dst_path) + 1))) {
++		return error;
++	}
++	error = symlink(p, &args, &result);
++	return error == EEXIST ? 0 : error;
++}
++
++static int
++native_peridot_write_text(const char *path, const char *text, int mode, uid_t uid, gid_t gid, vfs_context_t ctx)
++{
++	vnode_t vp = NULLVP;
++	int error = vnode_open(path, O_CREAT | O_TRUNC | FWRITE | O_NOFOLLOW, mode, 0, &vp, ctx);
++	if (error) {
++		return error;
++	}
++	int len = (int)strlen(text);
++	int resid = 0;
++	if (len > 0) {
++		error = vn_rdwr(UIO_WRITE, vp, __DECONST(caddr_t, text), len, 0, UIO_SYSSPACE, IO_NOAUTH | IO_UNIT,
++		    vfs_context_ucred(ctx), &resid, vfs_context_proc(ctx));
++		if (!error && resid) {
++			error = EIO;
++		}
++	}
++	if (!error) {
++		struct vnode_attr va;
++		VATTR_INIT(&va);
++		VATTR_SET(&va, va_mode, mode);
++		if (uid != (uid_t)-1) {
++			VATTR_SET(&va, va_uid, uid);
++		}
++		if (gid != (gid_t)-1) {
++			VATTR_SET(&va, va_gid, gid);
++		}
++		(void)vnode_setattr(vp, &va, ctx);
++	}
++	int close_err = vnode_close(vp, FWRITE, ctx);
++	return error ? error : close_err;
++}
++
++static void
++native_peridot_var_seed(proc_t p, user_addr_t scratch, mount_t data_mount)
++{
++	vfs_context_t ctx = vfs_context_current();
++	vnode_t vp = NULLVP;
++	if (!vnode_lookup("/private/var/.peridot-var-seeded", VNODE_LOOKUP_NOFOLLOW, &vp, ctx)) {
++		vnode_put(vp);
++		return;
++	}
++	vnode_t covered = data_mount ? data_mount->mnt_vnodecovered : NULLVP;
++	if (!covered || vnode_getwithref(covered)) {
++		printf("peridot-data: no covered OS /private/var vnode\n");
++		return;
++	}
++	const uint32_t entries_size = 8192, chunk = 65536;
++	struct native_staged_apps_pending pending = {
++		.pool = kalloc_data(512 * 1024, Z_WAITOK),
++		.at = kalloc_data(4096 * sizeof(uint32_t), Z_WAITOK),
++	};
++	uint8_t *entries = kalloc_data(entries_size, Z_WAITOK);
++	uint8_t *buffer = kalloc_data(chunk, Z_WAITOK);
++	char *path = kalloc_data(MAXPATHLEN, Z_WAITOK);
++	unsigned dirs = 0, files = 0, links = 0, errs = 0;
++	if (pending.pool && pending.at && entries && buffer && path) {
++		const size_t root_len = strlen("/private/var");
++		strlcpy(path, "/private/var", MAXPATHLEN);
++		for (int pass = 0; pass == 0 || pending.count > 0; ++pass) {
++			vnode_t cur_dir = NULLVP;
++			if (pass == 0) {
++				cur_dir = covered;
++			} else {
++				const char *rel = pending.pool + pending.at[--pending.count];
++				if (root_len + 1 + strlen(rel) >= MAXPATHLEN) { errs++; continue; }
++				path[root_len] = '/';
++				strlcpy(path + root_len + 1, rel, MAXPATHLEN - root_len - 1);
++				if (vnode_lookupat(rel, VNODE_LOOKUP_NOFOLLOW | VNODE_LOOKUP_NOCROSSMOUNT, &cur_dir, ctx, covered)) {
++					errs++;
++					path[root_len] = '\0';
++					continue;
++				}
++			}
++			size_t base = strlen(path);
++			int error = VNOP_OPEN(cur_dir, FREAD, ctx);
++			if (!error) {
++				off_t offset = 0;
++				for (int eof = 0; !error && !eof;) {
++					uio_t uio = uio_create(1, offset, UIO_SYSSPACE, UIO_READ);
++					if (!uio) { error = ENOMEM; break; }
++					uio_addiov(uio, CAST_USER_ADDR_T(entries), entries_size);
++					int count = 0;
++					error = vnode_readdir64(cur_dir, uio, VNODE_READDIR_EXTENDED, &eof, &count, ctx);
++					uint32_t filled = entries_size - (uint32_t)uio_resid(uio);
++					offset = uio_offset(uio);
++					uio_free(uio);
++					if (error || !filled) break;
++					for (uint32_t at = 0; at + offsetof(struct direntry, d_name) < filled;) {
++						struct direntry *entry = (struct direntry *)(entries + at);
++						if (!entry->d_reclen || at + entry->d_reclen > filled) { error = EINVAL; break; }
++						at += entry->d_reclen;
++						const char *name = entry->d_name;
++						if (!entry->d_ino || !strcmp(name, ".") || !strcmp(name, "..")) continue;
++						if (pass == 0 && !strcmp(name, "staged_system_apps")) continue;
++						if (base + 1 + strlen(name) >= MAXPATHLEN) { errs++; continue; }
++						path[base] = '/';
++						strlcpy(path + base + 1, name, MAXPATHLEN - base - 1);
++						vnode_t child = NULLVP;
++						int cerr = vnode_lookupat(name, VNODE_LOOKUP_NOFOLLOW | VNODE_LOOKUP_NOCROSSMOUNT, &child, ctx, cur_dir);
++						if (!cerr) {
++							struct vnode_attr va;
++							VATTR_INIT(&va);
++							VATTR_WANTED(&va, va_mode);
++							VATTR_WANTED(&va, va_uid);
++							VATTR_WANTED(&va, va_gid);
++							(void)vnode_getattr(child, &va, ctx);
++							int mode = VATTR_IS_SUPPORTED(&va, va_mode) ? (int)(va.va_mode & 07777) : 0755;
++							uid_t uid = VATTR_IS_SUPPORTED(&va, va_uid) ? va.va_uid : (uid_t)-1;
++							gid_t gid = VATTR_IS_SUPPORTED(&va, va_gid) ? va.va_gid : (gid_t)-1;
++							enum vtype vt = vnode_vtype(child);
++							if (vt == VDIR) {
++								cerr = native_peridot_mkdir(p, scratch, path, mode ? mode : 0755, uid, gid);
++								size_t rlen = strlen(path + root_len + 1) + 1;
++								if (!cerr && pending.count < 4096 && (512 * 1024 - pending.used) >= rlen) {
++									memcpy(pending.pool + pending.used, path + root_len + 1, rlen);
++									pending.at[pending.count++] = pending.used;
++									pending.used += (uint32_t)rlen;
++									dirs++;
++								}
++							} else if (vt == VREG) {
++								cerr = native_peridot_copy_file(child, path, mode ? mode : 0644, uid, gid, buffer, chunk, ctx);
++								if (!cerr) files++;
++							} else if (vt == VLNK) {
++								cerr = native_peridot_copy_symlink(p, scratch, child, path, ctx);
++								if (!cerr) links++;
++							}
++							vnode_put(child);
++						}
++						if (cerr) errs++;
++						path[base] = '\0';
++					}
++				}
++				VNOP_CLOSE(cur_dir, FREAD, ctx);
++			} else {
++				errs++;
++			}
++			if (pass > 0) {
++				vnode_put(cur_dir);
++				path[root_len] = '\0';
++			}
++		}
++		static const char *const required_dirs[] = {
++			"/private/var/db",
++			"/private/var/db/dslocal",
++			"/private/var/db/dslocal/nodes",
++			"/private/var/db/dslocal/nodes/Default",
++			"/private/var/db/dslocal/nodes/Default/users",
++			"/private/var/db/dslocal/nodes/Default/groups",
++			"/private/var/db/dslocal/nodes/Default/config",
++			"/private/var/containers",
++			"/private/var/containers/Bundle",
++			"/private/var/containers/Data",
++			"/private/var/containers/Data/System",
++			"/private/var/containers/Data/Application",
++			"/private/var/containers/Shared",
++			"/private/var/containers/Shared/SystemGroup",
++			"/private/var/containers/Temp",
++			"/private/var/PersonaVolumes",
++			"/private/var/preboot",
++			"/private/var/root",
++			"/private/var/root/Library",
++			"/private/var/root/Library/Preferences",
++			"/private/var/run",
++			"/private/var/tmp",
++			"/private/var/Library",
++			"/private/var/keybags",
++			"/private/var/keybags/backup",
++			"/private/var/mobile",
++			"/private/var/mobile/Library",
++			"/private/var/mobile/Library/Preferences",
++			"/private/var/mobile/Library/Caches",
++			"/private/var/mobile/Library/Caches/com.apple.SpringBoard.SceneSnapshots",
++			"/private/var/mobile/Library/SpringBoard",
++			"/private/var/mobile/Library/BackBoard",
++			"/private/var/mobile/Library/FrontBoard",
++			"/private/var/mobile/Library/Logs",
++			"/private/var/mobile/Containers",
++			"/private/var/mobile/Documents",
++			"/private/var/mobile/Media",
++			"/private/var/mobile/tmp",
++		};
++		for (size_t i = 0; i < sizeof(required_dirs) / sizeof(required_dirs[0]); ++i) {
++			int is_mobile = !strncmp(required_dirs[i], "/private/var/mobile", 19);
++			int mode = !strcmp(required_dirs[i], "/private/var/tmp") ? 01777 : 0755;
++			uid_t uid = is_mobile ? 501 : (uid_t)-1;
++			gid_t gid = is_mobile ? 501 : (gid_t)-1;
++			(void)native_peridot_mkdir(p, scratch, required_dirs[i], mode, uid, gid);
++		}
++		static const char plist_hdr[] =
++		    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++		    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
++		    "<plist version=\"1.0\">\n<dict>\n";
++		static const char plist_migration[] =
++		    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++		    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
++		    "<plist version=\"1.0\">\n<dict>\n"
++		    "  <key>LastSystemVersion</key><string>24A446</string>\n"
++		    "  <key>DMUserDataDisposition</key><dict>\n"
++		    "    <key>SyntheticDidUpgrade</key><false/>\n"
++		    "    <key>buildVersion</key><string>24A446</string>\n"
++		    "  </dict>\n"
++		    "</dict>\n</plist>\n";
++		static const char plist_springboard[] =
++		    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++		    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
++		    "<plist version=\"1.0\">\n<dict>\n"
++		    "  <key>BKNoWatchdogs</key><true/>\n"
++		    "  <key>FBLaunchWatchdogExceptions</key><dict><key>com.apple.purplebuddy</key><real>100.0</real></dict>\n"
++		    "  <key>MCForceShowCloudConfigurationUI</key><false/>\n"
++		    "  <key>SBDisableAutoDim</key><true/>\n"
++		    "  <key>SBDontDimOrLockOnAC</key><true/>\n"
++		    "  <key>SBDisableIdleSleep</key><true/>\n"
++		    "</dict>\n</plist>\n";
++		static const char plist_purplebuddy[] =
++		    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++		    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
++		    "<plist version=\"1.0\">\n<dict>\n"
++		    "  <key>SetupDone</key><true/>\n"
++		    "  <key>SetupFinishedAllSteps</key><true/>\n"
++		    "  <key>SetupVersion</key><integer>11</integer>\n"
++		    "  <key>daemonizeNeedsToRun</key><false/>\n"
++		    "</dict>\n</plist>\n";
++		static const char plist_purplebuddy_nb[] =
++		    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++		    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
++		    "<plist version=\"1.0\">\n<dict>\n"
++		    "  <key>ShouldRunDiagnosticsMiniBuddy</key><false/>\n"
++		    "  <key>ShouldRunHSA2MiniBuddy</key><false/>\n"
++		    "  <key>ShouldRunKeychainSyncMiniBuddy</key><false/>\n"
++		    "  <key>ShouldRunMesaMiniBuddy</key><false/>\n"
++		    "  <key>ShouldRunPaymentMiniBuddy</key><false/>\n"
++		    "  <key>ShouldRunStandardMiniBuddy</key><false/>\n"
++		    "  <key>SilentICDPUpgrade</key><false/>\n"
++		    "</dict>\n</plist>\n";
++		static const char plist_mc_nb[] =
++		    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++		    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
++		    "<plist version=\"1.0\">\n<dict>\n"
++		    "  <key>LockdownActivationIndicatesCloudConfigurationAvailable</key><false/>\n"
++		    "</dict>\n</plist>\n";
++		static const char plist_ca_8bit[] =
++		    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++		    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
++		    "<plist version=\"1.0\">\n<dict>\n"
++		    "  <key>CAEnableDeepFramebuffer</key><false/>\n"
++		    "  <key>CAEnableFramebufferCompression</key><false/>\n"
++		    "  <key>CAEnableIOSurfaceCompression</key><false/>\n"
++		    "</dict>\n</plist>\n";
++		(void)plist_hdr;
++		static const struct { const char *path; const char *body; uid_t uid; gid_t gid; } seed_plists[] = {
++			{ "/private/var/mobile/Library/Preferences/com.apple.migration.plist", plist_migration, 501, 501 },
++			{ "/private/var/mobile/Library/Preferences/com.apple.springboard.plist", plist_springboard, 501, 501 },
++			{ "/private/var/mobile/Library/Preferences/com.apple.purplebuddy.plist", plist_purplebuddy, 501, 501 },
++			{ "/private/var/mobile/Library/Preferences/com.apple.purplebuddy.notbackedup.plist", plist_purplebuddy_nb, 501, 501 },
++			{ "/private/var/mobile/Library/Preferences/com.apple.managedconfiguration.notbackedup.plist", plist_mc_nb, 501, 501 },
++			{ "/private/var/mobile/Library/Preferences/backboardd.plist", plist_ca_8bit, 501, 501 },
++			{ "/private/var/mobile/Library/Preferences/.GlobalPreferences.plist", plist_ca_8bit, 501, 501 },
++			{ "/private/var/root/Library/Preferences/backboardd.plist", plist_ca_8bit, 0, 0 },
++			{ "/private/var/root/Library/Preferences/.GlobalPreferences.plist", plist_ca_8bit, 0, 0 },
++		};
++		for (size_t i = 0; i < sizeof(seed_plists) / sizeof(seed_plists[0]); ++i) {
++			if (!native_peridot_write_text(seed_plists[i].path, seed_plists[i].body, 0644,
++			    seed_plists[i].uid, seed_plists[i].gid, ctx)) {
++				files++;
++			} else {
++				errs++;
++			}
++		}
++		vnode_t marker = NULLVP;
++		if (!vnode_open("/private/var/.peridot-var-seeded", O_CREAT | O_TRUNC | FWRITE | O_NOFOLLOW, 0644, 0, &marker, ctx)) {
++			(void)vnode_close(marker, FWRITE, ctx);
++		}
++	}
++	if (path) kfree_data(path, MAXPATHLEN);
++	if (buffer) kfree_data(buffer, chunk);
++	if (entries) kfree_data(entries, entries_size);
++	if (pending.at) kfree_data(pending.at, 4096 * sizeof(uint32_t));
++	if (pending.pool) kfree_data(pending.pool, 512 * 1024);
++	vnode_put(covered);
++	printf("peridot-data: seeded /private/var dirs=%u files=%u links=%u errs=%u\n", dirs, files, links, errs);
+ }
+ 
+ static int
+@@ -8964,6 +9400,11 @@
+ 	if (actual != device || (vfs_flags(data_mount) & MNT_RDONLY) ||
+ 	    strcmp(vfs_statfs(data_mount)->f_fstypename, "apfs")) error = EINVAL;
+ 	if (!error) native_owner_data_stage = 4;
++	if (!error) native_peridot_var_seed(p, scratch, data_mount);
++	if (!error) {
++		native_cryptex_os_view(p, scratch);
++		printf("peridot-cryptex: stage=%d status=%d\n", native_cryptex_os_stage, native_cryptex_os_status);
++	}
+ 	if (!error) native_gpu_addon_prepare(p, scratch);
+ 	if (!error) native_staged_apps_prepare(p, scratch, data_mount);
+ done:
+@@ -9056,7 +9497,15 @@
+ 	 */
+ 	set_security_token(p, proc_ucred_unsafe(p));
+ 
+-	return execve(p, &init_exec_args, retval);
++	{
++		extern int printf_raw6(const char *s) __asm("_printf");
++		extern int snprintf_real6(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		char _b[200];
++		int _r = execve(p, &init_exec_args, retval);
++		snprintf_real6(_b, sizeof _b, "EXECBT execve path=%s err=%d\n", path, _r);
++		printf_raw6(_b);
++		return _r;
++	}
+ }
+ 
+ static const char * init_programs[] = {
+@@ -9120,12 +9569,31 @@
+ 	boot_progress_stage("SystemOS mount enter");
+ 	int cache_error = native_owner_cache_prepare(p, (user_addr_t)scratch_addr, &init_envp);
+ 	boot_progress_stage("SystemOS mount returned");
+-	if (cache_error) panic("offline owner SystemOS mount failed: %d", cache_error);
++	{
++		extern int printf_f76c(const char *s) __asm("_printf");
++		extern int snprintf_f76c(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		char _b[160];
++		snprintf_f76c(_b, sizeof(_b), "SRF80# cache err=%d st=%d un=%d dev=%s\n",
++		    cache_error, native_owner_cache_stage, native_owner_cache_native_union, native_owner_cache_device_path);
++		printf_f76c(_b);
++	}
++	if (cache_error) panic("SOCBT SystemOS mount failed: err=%d stage=%d mnt=%d dev=%s rootdev=%d seldev=%d auth=%d", cache_error, native_owner_cache_stage, native_owner_cache_mount_status, native_owner_cache_device_path, (int)native_owner_cache_original_root, (int)native_owner_cache_selected_device, native_owner_cache_authorized);
+ #endif
+ #if defined(XNU_OWNER_DATA_MOUNT) && XNU_OWNER_DATA_MOUNT
+ 	boot_progress_stage("Data mount enter");
+ 	int data_error = native_owner_data_prepare(p, (user_addr_t)scratch_addr);
+ 	boot_progress_stage("Data mount returned");
++	{
++		extern int printf_f76d(const char *s) __asm("_printf");
++		extern int snprintf_f76d(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		extern volatile int native_ram_block_ready;
++		char _b[192];
++		snprintf_f76d(_b, sizeof(_b), "SRF76# data err=%d st=%d ro=%d dev=%s rdy=%d cx=%d/%d\n",
++		    data_error, native_owner_data_stage, native_owner_data_readonly,
++		    native_owner_data_device_path, native_ram_block_ready,
++		    native_cryptex_os_stage, native_cryptex_os_status);
++		printf_f76d(_b);
++	}
+ 	if (data_error) panic("offline scratch Data mount failed: %d", data_error);
+ #if defined(XNU_BOOT_PROGRESS) && XNU_BOOT_PROGRESS
+ 	extern int sheng_boot_watchdog_policy(void *, uint64_t);
+@@ -9135,6 +9603,80 @@
+ 	boot_progress_stage("temporary watchdog launch policy ready");
+ #endif
+ #endif
++	{
++		extern int printf_rawP(const char *s) __asm("_printf");
++		extern int snprintf_realP(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		static const char *_pth[] = {
++			"/private/preboot",
++			"/private/preboot/System",
++			"/private/preboot/System/Library",
++			"/private/preboot/System/Library/Caches",
++			"/private/preboot/System/Library/Caches/com.apple.dyld",
++			"/private/preboot/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e",
++			"/private/preboot/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e.01",
++			"/private/preboot/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64",
++			"/private/preboot/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e.development",
++			"/private/preboot/usr/lib/libSystem.B.dylib",
++			"/private/preboot/usr/lib/dyld",
++			"/usr/lib/libSystem.B.dylib",
++			"/usr/lib/dyld",
++		};
++		for (unsigned _pi = 0; _pi < sizeof(_pth) / sizeof(_pth[0]); _pi++) {
++			vnode_t _pv = NULLVP;
++			int _pe = vnode_lookup(_pth[_pi], 0, &_pv, vfs_context_current());
++			char _pb[200];
++			snprintf_realP(_pb, sizeof _pb, "PTH#%u e=%d %s\n",
++				_pi, _pe, _pth[_pi]);
++			printf_rawP(_pb);
++			if (_pe == 0 && _pv) vnode_put(_pv);
++		}
++	}
++	{
++		extern int printf_rawC(const char *s) __asm("_printf");
++		extern int snprintf_realC(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		extern volatile int native_bindfs_boot_mount;
++		char _cb[200];
++		int _ce = 0;
++		vnode_t _cv = NULLVP;
++#if !defined(XNU_OWNER_UNION_SYSTEMOS) || !XNU_OWNER_UNION_SYSTEMOS
++		/* 1. the mount point must exist on the root volume */
++		if ((_ce = vnode_lookup("/System/Library/Caches", 0, &_cv, vfs_context_current())) == 0) {
++			vnode_put(_cv);
++			/* 2. bind the SystemOS Caches directory over it */
++			struct mount_args _req = {.type = scratch_addr + 0xc00, .path = scratch_addr + 0xc20,
++				.flags = MNT_RDONLY, .data = scratch_addr + 0xd00};
++			int32_t _mres = 0;
++			if ((_ce = copyout("bindfs", _req.type, 7)) == 0 &&
++				(_ce = copyout("/System/Library/Caches", _req.path, 23)) == 0 &&
++				(_ce = copyout("/private/preboot/System/Library/Caches", _req.data, 39)) == 0) {
++				native_bindfs_boot_mount = 1;
++				_ce = mount(p, &_req, &_mres);
++				native_bindfs_boot_mount = 0;
++			}
++		}
++		snprintf_realC(_cb, sizeof _cb, "CACHEBIND# mount e=%d\n", _ce);
++		printf_rawC(_cb);
++#else
++		(void)_ce;
++		(void)_cv;
++		(void)native_bindfs_boot_mount;
++#endif
++		/* 3. verify standard paths now resolve directly under union root */
++		static const char *_cv2[] = {
++			"/System/Library/Caches/com.apple.dyld",
++			"/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e",
++			"/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e.01",
++			"/usr/lib/libobjc-trampolines.dylib",
++		};
++		for (unsigned _ci = 0; _ci < sizeof(_cv2) / sizeof(_cv2[0]); _ci++) {
++			vnode_t _cvv = NULLVP;
++			int _cev = vnode_lookup(_cv2[_ci], 0, &_cvv, vfs_context_current());
++			snprintf_realC(_cb, sizeof _cb, "SRF80# v%u e=%d %s\n", _ci, _cev, _cv2[_ci]);
++			printf_rawC(_cb);
++			if (_cev == 0 && _cvv) vnode_put(_cvv);
++		}
++	}
++	/* f59: enumerate every dyld cache shard and sum the sizes */
+ #if CONFIG_MEMORYSTATUS
+ 	(void) memorystatus_init_at_boot_snapshot();
+ #endif /* CONFIG_MEMORYSTATUS */
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1961,6 +1961,264 @@
+ #endif /* (DEVELOPMENT || DEBUG) && CONFIG_COREDUMP */
+ }
+ 
++struct peridot_exit_rec {
++	int pid;
++	int rv;
++	uint32_t ns;
++	uint64_t code;
++	char name[20];
++};
++struct peridot_exit_rec peridot_exit_ring[32];
++uint32_t peridot_exit_ring_count = 0;
++char peridot_ui_crash_buf[384] = "";
++uint32_t peridot_ui_crash_recorded = 0;
++char peridot_bb_crash_buf[384] = "";
++uint32_t peridot_bb_crash_recorded = 0;
++
++/* SRF90_EXIT_DUMP */
++struct srf90_thr_snap {
++	unsigned state;
++	int pri;
++	uint64_t wait_ev;
++	uint64_t cont;
++	uint64_t upc;
++};
++struct srf90_proc_snap {
++	char name[20];
++	int pid;
++	unsigned total;
++	unsigned run;
++	unsigned wait;
++	unsigned nsnap;
++	uint32_t slide;
++	struct srf90_thr_snap thr[4];
++};
++struct srf90_scan_ctx {
++	struct srf90_proc_snap snaps[6];
++	unsigned count;
++};
++
++static int
++srf90_proc_cb(proc_t q, void *arg)
++{
++	struct srf90_scan_ctx *ctx = (struct srf90_scan_ctx *)arg;
++	if (ctx->count >= 6) {
++		return PROC_RETURNED_DONE;
++	}
++	const char *qn = q->p_name;
++	if (!qn || !qn[0]) {
++		return PROC_RETURNED;
++	}
++	if (strcmp(qn, "backboardd") != 0 && strcmp(qn, "SpringBoard") != 0 &&
++	    strcmp(qn, "PreBoard") != 0 && strcmp(qn, "keybagd") != 0 &&
++	    strcmp(qn, "WindowServer") != 0) {
++		return PROC_RETURNED;
++	}
++	struct srf90_proc_snap *sp = &ctx->snaps[ctx->count];
++	bzero(sp, sizeof(*sp));
++	strlcpy(sp->name, qn, sizeof(sp->name));
++	sp->pid = proc_getpid(q);
++	extern void srf90_sample_task_threads(void *task_ptr, void *snap_ptr);
++	task_t t = proc_task(q);
++	if (t) {
++		srf90_sample_task_threads((void *)t, (void *)sp);
++	}
++	ctx->count++;
++	return PROC_RETURNED;
++}
++
++static void
++srf90_dump_diag(uint32_t idx)
++{
++	extern int printf_f90(const char *s) __asm("_printf");
++	extern int snprintf_f90(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++	extern volatile uint32_t native_legacy_pm_stage, native_legacy_pm_calls, native_legacy_pm_callbacks, native_legacy_pm_ordinal;
++	extern volatile uint32_t native_legacy_swapstat[16];
++	extern volatile uint32_t native_aks_stage, native_aks_opens, native_aks_calls, native_aks_refused, native_aks_last_sel;
++	extern volatile int32_t native_aks_last_rc;
++	extern unsigned native_legacy_prepare_report(char *out, unsigned cap);
++	extern unsigned native_legacy_state_words(char *out, unsigned cap);
++	extern volatile uint32_t srf90_mfb_total;
++	extern volatile uint32_t srf90_mfb_calls[128];
++	extern volatile uint32_t srf90_mfb_fails[128];
++	extern volatile int32_t  srf90_mfb_last_rc[128];
++	struct srf90_err_entry {
++		int pid;
++		uint32_t sel;
++		int32_t rc;
++		char cls[28];
++	};
++	extern struct srf90_err_entry srf90_uc_errs[16];
++	extern volatile uint32_t srf90_uc_err_cnt;
++
++	char buf[320];
++	snprintf_f90(buf, sizeof(buf),
++	    "SRF90# [%u] pm(s=%u,c=%u,cb=%u,o=%u) stat=%u,%u,%u,%u,%u,%u,%u,%u aks(s=%u,op=%u,c=%u,rf=%u,sel=%u,rc=%x)\n",
++	    idx, native_legacy_pm_stage, native_legacy_pm_calls, native_legacy_pm_callbacks, native_legacy_pm_ordinal,
++	    native_legacy_swapstat[0], native_legacy_swapstat[1], native_legacy_swapstat[2], native_legacy_swapstat[3],
++	    native_legacy_swapstat[4], native_legacy_swapstat[7], native_legacy_swapstat[8], native_legacy_swapstat[11],
++	    native_aks_stage, native_aks_opens, native_aks_calls, native_aks_refused, native_aks_last_sel, (unsigned)native_aks_last_rc);
++	printf_f90(buf);
++
++	char prep[220];
++	prep[0] = 0;
++	native_legacy_prepare_report(prep, sizeof(prep));
++	snprintf_f90(buf, sizeof(buf), "SRF90# %s\n", prep);
++	printf_f90(buf);
++
++	char sw[220];
++	sw[0] = 0;
++	native_legacy_state_words(sw, sizeof(sw));
++	snprintf_f90(buf, sizeof(buf), "SRF90# %s\n", sw);
++	printf_f90(buf);
++
++	int off = snprintf_f90(buf, sizeof(buf), "SRF90# mfb tot=%u", srf90_mfb_total);
++	for (unsigned s = 0; s < 128 && off < (int)sizeof(buf) - 28; ++s) {
++		uint32_t c = srf90_mfb_calls[s];
++		if (c) {
++			off += snprintf_f90(buf + off, sizeof(buf) - (size_t)off,
++			    " %u:%u/%u/%x", s, c, srf90_mfb_fails[s], (unsigned)srf90_mfb_last_rc[s]);
++		}
++	}
++	snprintf_f90(buf + off, sizeof(buf) - (size_t)off, "\n");
++	printf_f90(buf);
++
++	uint32_t ecnt = srf90_uc_err_cnt;
++	if (ecnt > 0) {
++		uint32_t n = ecnt < 16 ? ecnt : 16;
++		off = snprintf_f90(buf, sizeof(buf), "SRF90# ucerr(%u)", ecnt);
++		for (uint32_t i = 0; i < n && off < (int)sizeof(buf) - 48; ++i) {
++			off += snprintf_f90(buf + off, sizeof(buf) - (size_t)off,
++			    " p%d:%s:%u=%x", srf90_uc_errs[i].pid, srf90_uc_errs[i].cls,
++			    srf90_uc_errs[i].sel, (unsigned)srf90_uc_errs[i].rc);
++		}
++		snprintf_f90(buf + off, sizeof(buf) - (size_t)off, "\n");
++		printf_f90(buf);
++	}
++
++	struct srf90_scan_ctx ctx;
++	bzero(&ctx, sizeof(ctx));
++	proc_iterate(PROC_ALLPROCLIST, srf90_proc_cb, &ctx, NULL, NULL);
++	for (unsigned i = 0; i < ctx.count; ++i) {
++		struct srf90_proc_snap *sp = &ctx.snaps[i];
++		snprintf_f90(buf, sizeof(buf), "SRF90# %s[%d] n=%u r=%u w=%u sl=0x%x\n",
++		    sp->name, sp->pid, sp->total, sp->run, sp->wait, sp->slide);
++		printf_f90(buf);
++		for (unsigned j = 0; j < sp->nsnap; ++j) {
++			struct srf90_thr_snap *ts = &sp->thr[j];
++			snprintf_f90(buf, sizeof(buf), "SRF90#  t%u st=%x pri=%d W=%llx C=%llx U=%llx\n",
++			    j, ts->state, ts->pri, (unsigned long long)ts->wait_ev,
++			    (unsigned long long)ts->cont, (unsigned long long)ts->upc);
++			printf_f90(buf);
++		}
++	}
++	if (peridot_ui_crash_buf[0]) {
++		snprintf_f90(buf, sizeof(buf), "SRF90# ui_crash=%.280s\n", peridot_ui_crash_buf);
++		printf_f90(buf);
++	}
++	if (peridot_bb_crash_buf[0]) {
++		snprintf_f90(buf, sizeof(buf), "SRF90# bb_crash=%.280s\n", peridot_bb_crash_buf);
++		printf_f90(buf);
++	}
++}
++
++static void
++peridot_record_notable_exit(proc_t p, int rv)
++{
++	const char *nm = p->p_name;
++	if (!nm || !nm[0]) {
++		return;
++	}
++	int sig = WTERMSIG(rv);
++	int ec = WEXITSTATUS(rv);
++	uint32_t ns = (p->p_exit_reason != OS_REASON_NULL) ? p->p_exit_reason->osr_namespace : 0;
++	uint64_t code = (p->p_exit_reason != OS_REASON_NULL) ? p->p_exit_reason->osr_code : 0;
++	bool is_ui = (strnstr(nm, "backboard", 20) != NULL) || (strnstr(nm, "SpringBoard", 20) != NULL) ||
++	    (strnstr(nm, "WindowServer", 20) != NULL) || (strnstr(nm, "PurpleBuddy", 20) != NULL);
++	bool is_tracked = is_ui || (strnstr(nm, "watchdog", 20) != NULL) ||
++	    (strnstr(nm, "thermal", 20) != NULL) || (strnstr(nm, "configd", 20) != NULL) ||
++	    (strnstr(nm, "runningboard", 20) != NULL) || (strnstr(nm, "amfid", 20) != NULL);
++	/* Skip plain shutdown SIGTERM/SIGKILL noise unless it's a tracked UI/core daemon */
++	if ((sig == SIGTERM || sig == SIGKILL) && !is_tracked) {
++		return;
++	}
++	bool crash_sig = (sig != 0 && sig != SIGTERM && sig != SIGKILL);
++	if (!crash_sig && !is_tracked && !(ns != 0 && ns != 2)) {
++		return;
++	}
++	uint32_t idx = os_atomic_inc_orig(&peridot_exit_ring_count, relaxed);
++	struct peridot_exit_rec *rec = &peridot_exit_ring[idx % 32];
++	rec->pid = proc_getpid(p);
++	rec->rv = rv;
++	rec->ns = ns;
++	rec->code = code;
++	strlcpy(rec->name, nm, sizeof(rec->name));
++
++	bool is_bb = (strnstr(nm, "backboard", 20) != NULL);
++	if (is_ui && (crash_sig || ec != 0 || ns != 0)) {
++		uint32_t *flag = is_bb ? &peridot_bb_crash_recorded : &peridot_ui_crash_recorded;
++		char *dst = is_bb ? peridot_bb_crash_buf : peridot_ui_crash_buf;
++		size_t dst_sz = is_bb ? sizeof(peridot_bb_crash_buf) : sizeof(peridot_ui_crash_buf);
++		if (os_atomic_cmpxchg(flag, 0, 1, acq_rel)) {
++			const char *desc = (p->p_exit_reason != OS_REASON_NULL) ? exit_reason_get_string_desc(p->p_exit_reason) : NULL;
++			uintptr_t ubt[6] = { 0 };
++			struct backtrace_user_info ubtui = BTUINFO_INIT;
++			unsigned int nbt = (p == current_proc()) ? backtrace_user(ubt, 6, NULL, &ubtui) : 0;
++			struct user64_dyld_all_image_infos aii = {};
++			uint64_t img0 = 0;
++			if (p == current_proc()) {
++				mach_vm_address_t aii_addr = task_get_all_image_info_addr(proc_task(p));
++				if (aii_addr && copyin((user_addr_t)aii_addr, &aii, sizeof(aii)) == 0 && aii.infoArray != 0) {
++					uint64_t e0[3] = { 0 };
++					if (copyin((user_addr_t)aii.infoArray, e0, sizeof(e0)) == 0) {
++						img0 = e0[0];
++					}
++				}
++			}
++			snprintf(dst, dst_sz,
++			    "%s[%d] sig=%d exit=%d ns=%u code=0x%llx desc=%s img0=0x%llx sc_slide=0x%llx bt(%u)=0x%llx,0x%llx,0x%llx,0x%llx,0x%llx,0x%llx",
++			    nm, proc_getpid(p), sig, ec, ns, (unsigned long long)code, desc ? desc : "none",
++			    (unsigned long long)img0, (unsigned long long)aii.sharedCacheSlide, nbt,
++			    (unsigned long long)ubt[0], (unsigned long long)ubt[1], (unsigned long long)ubt[2],
++			    (unsigned long long)ubt[3], (unsigned long long)ubt[4], (unsigned long long)ubt[5]);
++		}
++	}
++	if (is_ui || idx < 12 || (idx % 6) == 0) {
++		extern int printf_f86(const char *s) __asm("_printf");
++		extern int snprintf_f86(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		extern volatile uint32_t native_legacy_stage, native_legacy_surface_found, native_legacy_dt_attached, native_legacy_start_result;
++		extern volatile int native_legacy_meta_status, native_legacy_surface_status;
++		extern volatile uint32_t native_legacy_gop_width, native_legacy_gop_height;
++		extern volatile uint32_t native_legacy_client_calls, native_legacy_swap_accepted_count, native_legacy_swap_rejected_count;
++		extern volatile uint32_t native_legacy_rej_reason, native_legacy_transfer_calls, native_legacy_frame_count;
++		extern volatile int native_legacy_client_pid, native_legacy_client_status, native_legacy_transfer_status;
++		extern volatile uint64_t native_legacy_rej_surface[7], native_legacy_swap_timeouts;
++		const char *_d86 = (p->p_exit_reason != OS_REASON_NULL) ? exit_reason_get_string_desc(p->p_exit_reason) : NULL;
++		char _b86[256];
++		snprintf_f86(_b86, sizeof(_b86), "SRF86# ex[%u] %s[%d] sig=%d ec=%d ns=%u code=0x%llx desc=%s\n",
++		    idx, nm, proc_getpid(p), sig, ec, ns, (unsigned long long)code, _d86 ? _d86 : "-");
++		printf_f86(_b86);
++		snprintf_f86(_b86, sizeof(_b86), "SRF86# disp stg=%u meta=%d surf=%d/%u dt=%u st=%u gop=%ux%u cli=%u(p=%d,st=0x%x)\n",
++		    native_legacy_stage, native_legacy_meta_status, native_legacy_surface_status,
++		    native_legacy_surface_found, native_legacy_dt_attached, native_legacy_start_result,
++		    native_legacy_gop_width, native_legacy_gop_height, native_legacy_client_calls,
++		    native_legacy_client_pid, (unsigned)native_legacy_client_status);
++		printf_f86(_b86);
++		snprintf_f86(_b86, sizeof(_b86), "SRF86# swap acc=%u rej=%u(r=%u,%llux%llu,fmt=0x%llx,pl=%llu,str=%llu) xfer=%u(0x%x) fr=%u to=%llu\n",
++		    native_legacy_swap_accepted_count, native_legacy_swap_rejected_count,
++		    native_legacy_rej_reason,
++		    (unsigned long long)native_legacy_rej_surface[0], (unsigned long long)native_legacy_rej_surface[1],
++		    (unsigned long long)native_legacy_rej_surface[2], (unsigned long long)native_legacy_rej_surface[3],
++		    (unsigned long long)native_legacy_rej_surface[4],
++		    native_legacy_transfer_calls, (unsigned)native_legacy_transfer_status,
++		    native_legacy_frame_count, (unsigned long long)native_legacy_swap_timeouts);
++		printf_f86(_b86);
++		if (is_ui || idx == 4 || idx == 8 || (idx >= 10 && (idx % 3) == 0)) {
++			srf90_dump_diag(idx);
++		}
++	}
++}
++
+ static void
+ proc_handle_critical_exit(proc_t p, int rv)
+ {
+@@ -1997,6 +2255,76 @@
+ #endif
+ 
+ 	if (p == initproc) {
++		/* Dump initproc userland backtrace and __DATA,__crash_info right before panic. */
++		{
++			uintptr_t ubt[12] = { 0 };
++			struct backtrace_user_info ubtui = BTUINFO_INIT;
++			unsigned int nbt = backtrace_user(ubt, 12, NULL, &ubtui);
++			struct user64_dyld_all_image_infos aii = {};
++			mach_vm_address_t aii_addr = task_get_all_image_info_addr(proc_task(p));
++			uint64_t img0 = 0;
++			if (aii_addr && copyin((user_addr_t)aii_addr, &aii, sizeof(aii)) == 0 && aii.infoArray != 0) {
++				uint64_t first_entry[3] = { 0 };
++				if (copyin((user_addr_t)aii.infoArray, first_entry, sizeof(first_entry)) == 0) {
++					img0 = first_entry[0];
++				}
++			}
++			printf("initproc-bt: n=%u err=%d img0=0x%llx sc_base=0x%llx sc_slide=0x%llx\n",
++			    nbt, ubtui.btui_error, (unsigned long long)img0,
++			    (unsigned long long)aii.sharedCacheBaseAddress,
++			    (unsigned long long)aii.sharedCacheSlide);
++			for (unsigned int bi = 0; bi < nbt; bi += 4) {
++				printf("initproc-bt[%u]: 0x%llx 0x%llx 0x%llx 0x%llx\n", bi,
++				    (unsigned long long)(bi + 0 < nbt ? ubt[bi + 0] : 0),
++				    (unsigned long long)(bi + 1 < nbt ? ubt[bi + 1] : 0),
++				    (unsigned long long)(bi + 2 < nbt ? ubt[bi + 2] : 0),
++				    (unsigned long long)(bi + 3 < nbt ? ubt[bi + 3] : 0));
++			}
++			if (img0) {
++				struct mach_header_64 mh = {};
++				if (copyin((user_addr_t)img0, &mh, sizeof(mh)) == 0 && mh.magic == MH_MAGIC_64 && mh.ncmds < 256) {
++					uint64_t lc_cur = img0 + sizeof(struct mach_header_64);
++					uint64_t slide = 0;
++					for (uint32_t ci = 0; ci < mh.ncmds; ci++) {
++						struct load_command lc = {};
++						if (copyin((user_addr_t)lc_cur, &lc, sizeof(lc)) != 0 || lc.cmdsize < sizeof(lc)) {
++							break;
++						}
++						if (lc.cmd == LC_SEGMENT_64) {
++							struct segment_command_64 sc = {};
++							if (copyin((user_addr_t)lc_cur, &sc, sizeof(sc)) == 0) {
++								if (strncmp(sc.segname, "__TEXT", 16) == 0) {
++									slide = img0 - sc.vmaddr;
++								} else if (strncmp(sc.segname, "__DATA", 16) == 0 && sc.nsects < 64) {
++									uint64_t sec_cur = lc_cur + sizeof(sc);
++									for (uint32_t si = 0; si < sc.nsects; si++) {
++										struct section_64 sec = {};
++										if (copyin((user_addr_t)sec_cur, &sec, sizeof(sec)) == 0 &&
++										    strncmp(sec.sectname, "__crash_info", 16) == 0) {
++											uint64_t cr[6] = { 0 };
++											if (copyin((user_addr_t)(sec.addr + slide), cr, sizeof(cr)) == 0) {
++												char msg1[160] = { 0 }, msg2[160] = { 0 };
++												size_t done = 0;
++												if (cr[1]) {
++													(void)copyinstr((user_addr_t)cr[1], msg1, sizeof(msg1) - 1, &done);
++												}
++												if (cr[4]) {
++													(void)copyinstr((user_addr_t)cr[4], msg2, sizeof(msg2) - 1, &done);
++												}
++												printf("initproc-crash: ver=%llu msg1=[%s] msg2=[%s]\n",
++												    (unsigned long long)cr[0], msg1, msg2);
++											}
++										}
++										sec_cur += sizeof(struct section_64);
++									}
++								}
++							}
++						}
++						lc_cur += lc.cmdsize;
++					}
++				}
++			}
++		}
+ 		if (strnstr(p->p_name, "preinit", sizeof(p->p_name))) {
+ 			prefix_str = "LTE preinit process exited";
+ 		} else if (initproc_spawned) {
+@@ -2011,6 +2339,191 @@
+ 		prefix_str = prefix_str_buf;
+ 	}
+ 
++	if (p == initproc) {
++		extern int printf_rawQ(const char *s) __asm("_printf");
++		extern int snprintf_realQ(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		char _qb[240];
++		vnode_t _qv = rootvnode;
++		mount_t _qm = _qv ? vnode_mount(_qv) : NULL;
++		snprintf_realQ(_qb, sizeof _qb, "ROOTV# fs=%s flags=%x\n",
++			_qm ? vfs_statfs(_qm)->f_fstypename : "?",
++			_qm ? (unsigned)vfs_flags(_qm) : 0u);
++		printf_rawQ(_qb);
++		static const char *_qp[] = {
++			"/private/preboot",
++			"/private/preboot/System",
++			"/private/preboot/System/Library",
++			"/private/preboot/System/Library/Caches",
++			"/private/preboot/System/Library/Caches/com.apple.dyld",
++			"/private/preboot/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e",
++			"/private/preboot/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e.01",
++			"/private/preboot/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64",
++			"/private/preboot/usr/lib/libSystem.B.dylib",
++			"/private/preboot/usr/lib/dyld",
++			"/usr/lib/libSystem.B.dylib",
++			"/usr/lib/dyld",
++			"/System/Library/Caches/com.apple.dyld",
++		};
++		for (unsigned _qi = 0; _qi < sizeof(_qp) / sizeof(_qp[0]); _qi++) {
++			vnode_t _qv2 = NULLVP;
++			int _qe = vnode_lookup(_qp[_qi], 0, &_qv2, vfs_context_current());
++			snprintf_realQ(_qb, sizeof _qb, "PTH#%u e=%d %s\n", _qi, _qe, _qp[_qi]);
++			printf_rawQ(_qb);
++			if (_qe == 0 && _qv2) (void)_qv2;
++		}
++	}
++	if (p == initproc) {
++		extern int printf_rawU(const char *s) __asm("_printf");
++		extern int snprintf_realU(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		char _ub[240];
++		static const char *_ud[] = {
++			"/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e",
++			"/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e.01",
++			"/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e.02",
++			"/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e.03",
++		};
++		for (unsigned _ui = 0; _ui < sizeof(_ud) / sizeof(_ud[0]); _ui++) {
++			vnode_t _uv = NULLVP;
++			int _ue = vnode_lookup(_ud[_ui], 0, &_uv, vfs_context_current());
++			if (_ue != 0) {
++				snprintf_realU(_ub, sizeof _ub, "DHDR#%u lookup e=%d\n", _ui, _ue);
++				printf_rawU(_ub);
++				continue;
++			}
++			off_t _usz = -1;
++			if (vnode_size(_uv, &_usz, vfs_context_current()) != 0) { _usz = -1; }
++			uint8_t *_uh = (uint8_t *)kalloc_data(192, Z_WAITOK);
++			if (_uh == NULL) { vnode_put(_uv); continue; }
++			bzero(_uh, 192);
++			int _uar = 0;
++			int _ur = vn_rdwr(UIO_READ, _uv, (caddr_t)_uh, 192, 0,
++				UIO_SYSSPACE, 0, NOCRED, &_uar, p);
++			char _um[17];
++			for (unsigned _mi = 0; _mi < 16; _mi++) {
++				uint8_t _mc = _uh[_mi];
++				_um[_mi] = (_mc >= 32 && _mc < 127) ? (char)_mc : 46;
++			}
++			_um[16] = 0;
++			uint32_t _mo = 0, _umc = 0, _io = 0, _ic = 0;
++			memcpy(&_mo, _uh + 16, 4);
++			memcpy(&_umc, _uh + 20, 4);
++			memcpy(&_io, _uh + 24, 4);
++			memcpy(&_ic, _uh + 28, 4);
++			snprintf_realU(_ub, sizeof _ub, "DHDR#%u size=%lld rd=%d magic=[%s]\n",
++				_ui, (long long)_usz, _ur, _um);
++			printf_rawU(_ub);
++			snprintf_realU(_ub, sizeof _ub, "DHDR#%u moff=%u mcnt=%u ioff=%u icnt=%u\n",
++				_ui, _mo, _umc, _io, _ic);
++			printf_rawU(_ub);
++			kfree_data(_uh, 192);
++			vnode_put(_uv);
++		}
++	}
++	if (p == initproc) {
++		extern int printf_rawV(const char *s) __asm("_printf");
++		extern int snprintf_realV(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		char _vb[240];
++		static const char *_vd[] = {
++			"/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e",
++			"/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e.01",
++			"/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e.03",
++		};
++		for (unsigned _vi = 0; _vi < sizeof(_vd) / sizeof(_vd[0]); _vi++) {
++			vnode_t _vv = NULLVP;
++			int _ve = vnode_lookup(_vd[_vi], 0, &_vv, vfs_context_current());
++			if (_ve != 0) {
++				snprintf_realV(_vb, sizeof _vb, "DMAP#%u lookup e=%d\n", _vi, _ve);
++				printf_rawV(_vb);
++				continue;
++			}
++			uint8_t *_vh = (uint8_t *)kalloc_data(640, Z_WAITOK);
++			if (_vh == NULL) { vnode_put(_vv); continue; }
++			bzero(_vh, 640);
++			int _var = 0;
++			int _vr = vn_rdwr(UIO_READ, _vv, (caddr_t)_vh, 640, 0,
++				UIO_SYSSPACE, 0, NOCRED, &_var, p);
++			/* live image count */
++			uint64_t _ito = 0, _itc = 0;
++			memcpy(&_ito, _vh + 136, 8);
++			memcpy(&_itc, _vh + 144, 8);
++			uint32_t _mo = 0, _mc = 0;
++			memcpy(&_mo, _vh + 16, 4);
++			memcpy(&_mc, _vh + 20, 4);
++			snprintf_realV(_vb, sizeof _vb,
++				"DMAP#%u rd=%d moff=%u mcnt=%u itoff=%llu itcnt=%llu\n",
++				_vi, _vr, _mo, _mc,
++				(unsigned long long)_ito, (unsigned long long)_itc);
++			printf_rawV(_vb);
++			/* first mapping entry: address/size/fileOffset/maxProt/initProt */
++			if (_mo > 0 && _mo + 40 <= 640) {
++				uint64_t _ma = 0, _ms = 0, _mf = 0;
++				uint32_t _mx = 0, _in = 0;
++				memcpy(&_ma, _vh + _mo, 8);
++				memcpy(&_ms, _vh + _mo + 8, 8);
++				memcpy(&_mf, _vh + _mo + 16, 8);
++				memcpy(&_mx, _vh + _mo + 24, 4);
++				memcpy(&_in, _vh + _mo + 28, 4);
++				snprintf_realV(_vb, sizeof _vb,
++					"DMAP#%u addr=%llx size=%llx foff=%llx mx=%u in=%u\n",
++					_vi, (unsigned long long)_ma, (unsigned long long)_ms,
++					(unsigned long long)_mf, _mx, _in);
++				printf_rawV(_vb);
++			}
++			kfree_data(_vh, 640);
++			vnode_put(_vv);
++		}
++	}
++	if (p == initproc) {
++		extern int printf_rawX(const char *s) __asm("_printf");
++		extern int snprintf_realX(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		char _xb[240];
++		static const char *_xd[] = {
++			"/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e",
++			"/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e.01",
++			"/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e.03",
++			"/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e.13",
++		};
++		for (unsigned _xi = 0; _xi < sizeof(_xd) / sizeof(_xd[0]); _xi++) {
++			vnode_t _xv = NULLVP;
++			int _xe = vnode_lookup(_xd[_xi], 0, &_xv, vfs_context_current());
++			if (_xe != 0) {
++				snprintf_realX(_xb, sizeof _xb, "DTRUNC#%u lookup e=%d\n", _xi, _xe);
++				printf_rawX(_xb);
++				continue;
++			}
++			off_t _xsz = -1;
++			if (vnode_size(_xv, &_xsz, vfs_context_current()) != 0) { _xsz = -1; }
++			uint8_t *_xh = (uint8_t *)kalloc_data(1024, Z_WAITOK);
++			if (_xh == NULL) { vnode_put(_xv); continue; }
++			bzero(_xh, 1024);
++			int _xar = 0;
++			int _xr = vn_rdwr(UIO_READ, _xv, (caddr_t)_xh, 1024, 0,
++				UIO_SYSSPACE, 0, NOCRED, &_xar, p);
++			uint32_t _mo = 0, _mc = 0;
++			memcpy(&_mo, _xh + 16, 4);
++			memcpy(&_mc, _xh + 20, 4);
++			uint64_t _need = 0;
++			if (_mc > 16) { _mc = 16; }
++			for (uint32_t _mj = 0; _mj < _mc; _mj++) {
++				uint32_t _off = _mo + _mj * 32;
++				if (_off + 32 > 1024) { break; }
++				uint64_t _msz = 0, _mfo = 0;
++				memcpy(&_msz, _xh + _off + 8, 8);
++				memcpy(&_mfo, _xh + _off + 16, 8);
++				if (_mfo + _msz > _need) { _need = _mfo + _msz; }
++			}
++			snprintf_realX(_xb, sizeof _xb,
++				"DTRUNC#%u size=%lld need=%llu mcnt=%u rd=%d\n",
++				_xi, (long long)_xsz, (unsigned long long)_need, _mc, _xr);
++			printf_rawX(_xb);
++			snprintf_realX(_xb, sizeof _xb, "DTRUNC#%u verdict=%s\n",
++				_xi,
++				(_xsz >= 0 && _need > 0 && (uint64_t)_xsz < _need) ? "TRUNCATED" : "ok");
++			printf_rawX(_xb);
++			kfree_data(_xh, 1024);
++			vnode_put(_xv);
++		}
++	}
+ 	proc_crash_coredump(p);
+ 
+ 	sync(p, (void *)NULL, (int *)NULL);
+@@ -2046,6 +2559,7 @@
+ 	boot_progress_exit(proc_getpid(p),p->p_name,rv,
+ 	    p->p_exit_reason ? p->p_exit_reason->osr_namespace : 0,
+ 	    p->p_exit_reason ? p->p_exit_reason->osr_code : 0);
++	peridot_record_notable_exit(p, rv);
+ 
+ 	if (p->p_crash_behavior != 0 || p == initproc) {
+ 		proc_handle_critical_exit(p, rv);
+diff --git a/bsd/kern/kern_memorystatus.c b/bsd/kern/kern_memorystatus.c
+--- a/bsd/kern/kern_memorystatus.c
++++ b/bsd/kern/kern_memorystatus.c
+@@ -2262,14 +2262,26 @@
+ #endif /* __x86_64__ */
+ 
+ 	/* Initialize all the jetsam threads */
+-	for (i = 0; i < max_jetsam_threads; i++) {
+-		jetsam_threads[i].inited = false;
+-		jetsam_threads[i].index = i;
+-		result = kernel_thread_start_priority(memorystatus_thread, NULL, 95 /* MAXPRI_KERNEL */, &jetsam_threads[i].thread);
+-		if (result != KERN_SUCCESS) {
+-			panic("Could not create memorystatus_thread %d", i);
+-		}
+-		thread_deallocate(jetsam_threads[i].thread);
++	{
++		extern int snprintf_real3(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		extern int printf_raw3(const char *s) __asm("_printf");
++		char _mb[160];
++		snprintf_real3(_mb, sizeof _mb, "MSBT begin n=%d\n", max_jetsam_threads);
++		printf_raw3(_mb);
++		for (i = 0; i < max_jetsam_threads; i++) {
++			snprintf_real3(_mb, sizeof _mb, "MSBT start %d\n", i);
++			printf_raw3(_mb);
++			jetsam_threads[i].inited = false;
++			jetsam_threads[i].index = i;
++			result = kernel_thread_start_priority(memorystatus_thread, NULL, 95, &jetsam_threads[i].thread);
++			snprintf_real3(_mb, sizeof _mb, "MSBT done %d r=%d\n", i, (int)result);
++			printf_raw3(_mb);
++			if (result != KERN_SUCCESS) {
++				panic("Could not create memorystatus_thread %d", i);
++			}
++			thread_deallocate(jetsam_threads[i].thread);
++		}
++		printf_raw3("MSBT all done\n");
+ 	}
+ 
+ #if VM_PRESSURE_EVENTS
+diff --git a/bsd/kern/kern_newsysctl.c b/bsd/kern/kern_newsysctl.c
+--- a/bsd/kern/kern_newsysctl.c
++++ b/bsd/kern/kern_newsysctl.c
+@@ -1920,7 +1920,12 @@
+ 	lck_rw_done(&sysctl_geometry_lock);
+ 
+ #if CONFIG_MACF
+-	if (!from_kernel) {
++	/*
++	 * Reading hw.pagesize (getpagesize / sysconf(_SC_PAGESIZE)) is allowed to everyone:
++	 * sandboxed Metal/Vulkan/WebKit clients size IOSurface mappings by it and fail if -1.
++	 */
++	const bool page_size_read = namelen == 2 && name[0] == CTL_HW && name[1] == HW_PAGESIZE && req->newptr == USER_ADDR_NULL;
++	if (!from_kernel && !page_size_read) {
+ 		error = mac_system_check_sysctlbyname(kauth_cred_get(),
+ 		    namestring,
+ 		    name,
+@@ -1955,13 +1960,68 @@
+ 	    ptrauth_function_pointer_type_discriminator(typeof(oid_handler)));
+ #endif /* defined(HAS_APPLE_PAC) */
+ 
+-	if ((oid->oid_kind & CTLTYPE) == CTLTYPE_NODE) {
+-		i = oid_handler(oid, name + indx, (int)(namelen - indx), req);
+-	} else {
+-		i = oid_handler(oid, oid->oid_arg1, oid->oid_arg2, req);
++	if (req->p && proc_pid(req->p) == 1) {
++		extern int printf_rawH(const char *s) __asm("_printf");
++		extern int snprintf_realH(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		static unsigned _sh_n = 0;
++		char _b[200];
++		unsigned _k = ++_sh_n;
++		if (_k <= 120) {
++			snprintf_realH(_b, sizeof _b, "SH#%u %s nl=%u indx=%u\n",
++			    _k, (namestring && namestring[0]) ? namestring : "?",
++			    (unsigned)namelen, (unsigned)indx);
++			printf_rawH(_b);
++		}
++	}
++	{
++		int _igb_skip = 0;
++		if (req->p && proc_pid(req->p) == 1 && namestring && namestring[0]) {
++			size_t _igb_n = 0;
++			while (namestring[_igb_n] && _igb_n < namestringlen) {
++				_igb_n++;
++			}
++			if ((_igb_n >= 13 && strncmp(namestring + _igb_n - 13, "ignition_blob", 13) == 0) ||
++			    (_igb_n >= 21 && strncmp(namestring + _igb_n - 21, "ignition_failure_blob", 21) == 0)) {
++				_igb_skip = 1;
++			}
++		}
++		if (_igb_skip) {
++			extern int printf_rawI(const char *s) __asm("_printf");
++			extern int snprintf_realI(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++			char _igb_b[240];
++			int _igb_r;
++			snprintf_realI(_igb_b, sizeof _igb_b, "IGB2# %s oldlen=%lu oldptr=%llx newptr=%llx\n",
++				namestring, (unsigned long)req->oldlen,
++				(unsigned long long)req->oldptr,
++				(unsigned long long)req->newptr);
++			printf_rawI(_igb_b);
++			/* Answer successfully with an empty payload: zero bytes means
++			 * "no blob configured". */
++			_igb_r = SYSCTL_OUT(req, "", 0);
++			snprintf_realI(_igb_b, sizeof _igb_b, "IGB2# %s out=%d oldidx=%lu\n",
++				namestring, _igb_r, (unsigned long)req->oldidx);
++			printf_rawI(_igb_b);
++			i = _igb_r;
++		} else if ((oid->oid_kind & CTLTYPE) == CTLTYPE_NODE) {
++			i = oid_handler(oid, name + indx, (int)(namelen - indx), req);
++		} else {
++			i = oid_handler(oid, oid->oid_arg1, oid->oid_arg2, req);
++		}
+ 	}
+ 	error = i;
+ 
++	if (req->p && proc_pid(req->p) == 1) {
++		extern int printf_rawG(const char *s) __asm("_printf");
++		extern int snprintf_realG(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		static unsigned _sg_n = 0;
++		char _b[200];
++		unsigned _k = ++_sg_n;
++		if (_k <= 120) {
++			snprintf_realG(_b, sizeof _b, "SC#%u %s e=%d\n",
++			    _k, (namestring && namestring[0]) ? namestring : "?", (int)error);
++			printf_rawG(_b);
++		}
++	}
+ 	if (unlocked_node_found) {
+ 		lck_mtx_unlock(&sysctl_unlocked_node_lock);
+ 	}
+@@ -2042,6 +2102,21 @@
+ 		return error;
+ 	}
+ 
++	if (proc_pid(p) == 1) {
++		extern int printf_rawN(const char *s) __asm("_printf");
++		extern int snprintf_realN(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		static unsigned _sm_n = 0;
++		char _b[160];
++		unsigned _k = ++_sm_n;
++		if (_k <= 80) {
++			snprintf_realN(_b, sizeof _b, "SM#%u nl=%u m0=%d m1=%d m2=%d m3=%d\n",
++			    _k, (unsigned)uap->namelen,
++			    (int)name[0], (int)name[1],
++			    (uap->namelen > 2) ? (int)name[2] : -1,
++			    (uap->namelen > 3) ? (int)name[3] : -1);
++			printf_rawN(_b);
++		}
++	}
+ 	AUDIT_ARG(ctlname, name, uap->namelen);
+ 
+ 	if (uap->newlen > SIZE_T_MAX) {
+diff --git a/bsd/kern/kern_shutdown.c b/bsd/kern/kern_shutdown.c
+--- a/bsd/kern/kern_shutdown.c
++++ b/bsd/kern/kern_shutdown.c
+@@ -182,11 +182,115 @@
+ extern int vm_swapfile_gc_thread_running;
+ extern uint32_t cl_sparse_push_error;
+ 
++extern volatile uint32_t native_legacy_stage, native_legacy_surface_found, native_legacy_dt_attached, native_legacy_start_result;
++extern volatile int native_legacy_meta_status, native_legacy_surface_status;
++extern volatile uint32_t native_legacy_gop_width, native_legacy_gop_height;
++extern volatile uint32_t native_legacy_client_calls, native_legacy_swap_accepted_count, native_legacy_swap_rejected_count;
++extern volatile uint32_t native_legacy_rej_reason, native_legacy_transfer_calls, native_legacy_frame_count;
++extern volatile int native_legacy_client_pid, native_legacy_client_status, native_legacy_transfer_status;
++extern volatile uint64_t native_legacy_rej_surface[7], native_legacy_swap_timeouts;
++extern char native_legacy_client_class[64];
++extern unsigned native_legacy_prepare_report(char *out, unsigned cap);
++
++struct peridot_exit_rec {
++	int pid;
++	int rv;
++	uint32_t ns;
++	uint64_t code;
++	char name[20];
++};
++extern struct peridot_exit_rec peridot_exit_ring[32];
++extern uint32_t peridot_exit_ring_count;
++extern char peridot_ui_crash_buf[384];
++extern char peridot_bb_crash_buf[384];
++
++static char peridot_pre_sd_procs[768] = "";
++static int peridot_pre_sd_len = 0;
++static int peridot_pre_sd_total = 0;
++
++static int
++peridot_capture_proc_cb(proc_t p, __unused void *arg)
++{
++	peridot_pre_sd_total++;
++	if (peridot_pre_sd_len < (int)sizeof(peridot_pre_sd_procs) - 28) {
++		int n = snprintf(peridot_pre_sd_procs + peridot_pre_sd_len,
++		    sizeof(peridot_pre_sd_procs) - (size_t)peridot_pre_sd_len,
++		    " %d:%s", proc_getpid(p), p->p_name);
++		if (n > 0) {
++			peridot_pre_sd_len += n;
++		}
++	}
++	return PROC_RETURNED;
++}
++
++void
++peridot_snapshot_pre_shutdown_procs(void)
++{
++	if (peridot_pre_sd_total != 0) {
++		return;
++	}
++	proc_iterate(PROC_ALLPROCLIST, peridot_capture_proc_cb, NULL, NULL, NULL);
++}
++
+ int
+ reboot_kernel(int howto, char *message)
+ {
+ 	int hostboot_option = 0;
+ 	uint64_t startTime;
++
++	{
++		proc_t cp = current_proc();
++		char vsbuf[160] = {};
++		char cliname[20] = "?";
++		if (native_legacy_client_pid > 0) {
++			proc_t clp = proc_find(native_legacy_client_pid);
++			if (clp) {
++				strlcpy(cliname, clp->p_name, sizeof(cliname));
++				proc_rele(clp);
++			}
++		}
++		native_legacy_prepare_report(vsbuf, sizeof(vsbuf));
++		if (peridot_pre_sd_total == 0) {
++			peridot_snapshot_pre_shutdown_procs();
++		}
++		{
++			extern int printf_f79(const char *s) __asm("_printf");
++			extern int snprintf_f79(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++			extern volatile int sheng_watchdog_policy_status;
++			char _rb[512];
++			snprintf_f79(_rb, sizeof(_rb), "SRF79# reboot howto=0x%x by %s[%d] msg=%s wdpol=%d\n",
++			    howto, cp ? cp->p_name : "?", cp ? proc_getpid(cp) : -1,
++			    message ? message : "(null)", sheng_watchdog_policy_status);
++			printf_f79(_rb);
++			snprintf_f79(_rb, sizeof(_rb), "SRF79# disp stg=%u meta=%d surf=%d/%u dt=%u start=%u gop=%ux%u cli=%u(%s[%d],st=0x%x,%s)\n",
++			    native_legacy_stage, native_legacy_meta_status, native_legacy_surface_status,
++			    native_legacy_surface_found, native_legacy_dt_attached, native_legacy_start_result,
++			    native_legacy_gop_width, native_legacy_gop_height, native_legacy_client_calls,
++			    cliname, native_legacy_client_pid, (unsigned)native_legacy_client_status, native_legacy_client_class);
++			printf_f79(_rb);
++			snprintf_f79(_rb, sizeof(_rb), "SRF79# procs(n=%d):%s\n", peridot_pre_sd_total, peridot_pre_sd_procs);
++			printf_f79(_rb);
++			if (peridot_bb_crash_buf[0]) {
++				snprintf_f79(_rb, sizeof(_rb), "SRF79# bb-crash: %s\n", peridot_bb_crash_buf);
++				printf_f79(_rb);
++			}
++			if (peridot_ui_crash_buf[0]) {
++				snprintf_f79(_rb, sizeof(_rb), "SRF79# ui-crash: %s\n", peridot_ui_crash_buf);
++				printf_f79(_rb);
++			}
++			uint32_t ex_total = peridot_exit_ring_count;
++			uint32_t ex_start = ex_total > 16 ? ex_total - 16 : 0;
++			snprintf_f79(_rb, sizeof(_rb), "SRF79# exits total=%u (%u..%u)\n", ex_total, ex_start, ex_total);
++			printf_f79(_rb);
++			for (uint32_t i = ex_start; i < ex_total; ++i) {
++				struct peridot_exit_rec *r = &peridot_exit_ring[i % 32];
++				snprintf_f79(_rb, sizeof(_rb), "SRF79#  exit[%u]: %s[%d] sig=%d exit=%d ns=%u code=0x%llx\n",
++				    i, r->name, r->pid, WTERMSIG(r->rv), WEXITSTATUS(r->rv),
++				    r->ns, (unsigned long long)r->code);
++				printf_f79(_rb);
++			}
++		}
++	}
+ 
+ 	if ((howto & (RB_PANIC | RB_QUICK)) == (RB_PANIC | RB_QUICK)) {
+ 		panic_kernel(howto, message);
+diff --git a/bsd/kern/kern_trustcache.c b/bsd/kern/kern_trustcache.c
+--- a/bsd/kern/kern_trustcache.c
++++ b/bsd/kern/kern_trustcache.c
+@@ -1336,6 +1336,14 @@
+ 	}
+ 
+ 	printf("completed loading external trust cache modules\n");
++	{
++		extern int printf_f82(const char *s) __asm("_printf");
++		extern int snprintf_f82(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		char _tb[96];
++		snprintf_f82(_tb, sizeof(_tb), "SRF82# tc mods=%u static=%u eng=%u\n",
++		    tc_offsets->num_caches, num_static_trust_caches, num_engineering_trust_caches);
++		printf_f82(_tb);
++	}
+ }
+ 
+ kern_return_t
+diff --git a/bsd/kern/lockdown_mode.c b/bsd/kern/lockdown_mode.c
+--- a/bsd/kern/lockdown_mode.c
++++ b/bsd/kern/lockdown_mode.c
+@@ -39,6 +39,18 @@
+ 
+ SYSCTL_DECL(_security_mac);
+ SYSCTL_INT(_security_mac, OID_AUTO, lockdown_mode_state, CTLFLAG_RD | CTLFLAG_LOCKED, &lockdown_mode_state, 0, "Lockdown Mode state");
++
++static int
++sysctl_lockdown_mode_state_public SYSCTL_HANDLER_ARGS
++{
++	int state = get_lockdown_mode_state();
++	return SYSCTL_OUT(req, &state, sizeof(state));
++}
++
++SYSCTL_PROC(_security_mac, OID_AUTO, lockdown_mode_state_public,
++    CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED,
++    NULL, 0, sysctl_lockdown_mode_state_public, "I",
++    "Lockdown Mode state (public)");
+ 
+ __startup_func
+ void
+diff --git a/bsd/kern/makesyscalls.sh b/bsd/kern/makesyscalls.sh
+--- a/bsd/kern/makesyscalls.sh
++++ b/bsd/kern/makesyscalls.sh
+@@ -682,14 +682,14 @@
+ 		}
+ 
+ 		printf("#if CONFIG_REQUIRES_U32_MUNGING\n") > sysent
+-		printf("\t{ \(sy_call_t *\)(void (*)(void))%s, %s, %s, %s, %s},",
++		printf("\t{ (sy_call_t *)(void (*)(void))%s, %s, %s, %s, %s},",
+ 				tempname, munge32, munge_ret, argssize, size32) > sysent
+ 		linesize = length(tempname) + length(munge32) + \
+ 			length(munge_ret) + length(argssize) + length(size32) + 28
+ 		align_comment(linesize, 88, sysent)
+ 		printf("/* %d = %s%s*/\n", syscall_num, funcname, additional_comments) > sysent
+ 		printf("#else\n") > sysent
+-		printf("\t{ \(sy_call_t *\)(void (*)(void))%s, %s, %s, %s},\n",
++		printf("\t{ (sy_call_t *)(void (*)(void))%s, %s, %s, %s},\n",
+ 				tempname, munge_ret, argssize, size32) > sysent
+ 		printf("#endif\n") > sysent
+ 		
+diff --git a/bsd/miscfs/bindfs/bind_vfsops.c b/bsd/miscfs/bindfs/bind_vfsops.c
+--- a/bsd/miscfs/bindfs/bind_vfsops.c
++++ b/bsd/miscfs/bindfs/bind_vfsops.c
+@@ -222,6 +222,8 @@
+ 	vfs_setfsprivate(mp, xmp);
+ 	vfs_getnewfsid(mp);
+ 	vfs_setlocklocal(mp);
++	/* Paths from file IDs (fsgetpath, volfs): mount_lookupby_volfsid only finds a mount that says it can. See bindfs_vget. */
++	mp->mnt_kern_flag |= MNTK_PATH_FROM_ID;
+ 
+ 	/* fill in the stat block */
+ 	sp = vfs_statfs(mp);
+@@ -413,12 +415,9 @@
+ 	if (bindfs_vfs_getlowerattr(vnode_mount(bind_mp->bindm_lowerrootvp), &vfa, ctx) == 0) {
+ 		if (VFSATTR_IS_SUPPORTED(&vfa, f_capabilities)) {
+ 			memcpy(&capabilities, &vfa.f_capabilities, sizeof(capabilities));
+-			/* don't support vget */
+-			capabilities.capabilities[VOL_CAPABILITIES_FORMAT] &= ~(VOL_CAP_FMT_PERSISTENTOBJECTIDS | VOL_CAP_FMT_PATH_FROM_ID);
+-
++			/* File IDs are the lower file system's and bindfs_vget resolves them, so its persistent object IDs and paths
++			 * from IDs are kept (CoreFoundation gives no file ID, which LaunchServices records bundles by, without them). */
+ 			capabilities.capabilities[VOL_CAPABILITIES_FORMAT] |= VOL_CAP_FMT_HIDDEN_FILES; /* Always support UF_HIDDEN */
+-
+-			capabilities.valid[VOL_CAPABILITIES_FORMAT] &= ~(VOL_CAP_FMT_PERSISTENTOBJECTIDS | VOL_CAP_FMT_PATH_FROM_ID);
+ 
+ 			capabilities.valid[VOL_CAPABILITIES_FORMAT] |= VOL_CAP_FMT_HIDDEN_FILES; /* Always support UF_HIDDEN */
+ 
+@@ -539,6 +538,56 @@
+ 	return 0;
+ }
+ 
++static int
++bindfs_vget(struct mount * mp, ino64_t ino, struct vnode ** vpp, vfs_context_t ctx)
++{
++	struct bind_mount * bindm = MOUNTTOBINDMOUNT(mp);
++	vnode_t lowervp = NULLVP;
++	char * lowerpath = NULL;
++	char * rootpath = NULL;
++	const char * relative = NULL;
++	size_t rootlen;
++	int len, error;
++
++	*vpp = NULLVP;
++	if (bindm == NULL || bindm->bindm_rootvp == NULLVP || bindm->bindm_lowerrootvp == NULLVP) {
++		return ENOTSUP;
++	}
++	error = VFS_VGET(vnode_mount(bindm->bindm_lowerrootvp), ino, &lowervp, ctx);
++	if (error) {
++		return error;
++	}
++	if (lowervp == bindm->bindm_lowerrootvp) {
++		vnode_put(lowervp);
++		error = vnode_get(bindm->bindm_rootvp);
++		if (error == 0) {
++			*vpp = bindm->bindm_rootvp;
++		}
++		return error;
++	}
++	lowerpath = kalloc_data(MAXPATHLEN, Z_WAITOK | Z_NOFAIL);
++	rootpath = kalloc_data(MAXPATHLEN, Z_WAITOK | Z_NOFAIL);
++	len = MAXPATHLEN;
++	error = vn_getpath(lowervp, lowerpath, &len);
++	vnode_put(lowervp);
++	if (error == 0) {
++		len = MAXPATHLEN;
++		error = vn_getpath(bindm->bindm_lowerrootvp, rootpath, &len);
++	}
++	if (error == 0) {
++		rootlen = strlen(rootpath);
++		if (rootlen == 1 && rootpath[0] == '/') {
++			relative = lowerpath + 1;
++		} else if (strncmp(lowerpath, rootpath, rootlen) == 0 && lowerpath[rootlen] == '/') {
++			relative = lowerpath + rootlen + 1;
++		}
++		error = relative && *relative ? vnode_lookupat(relative, VNODE_LOOKUP_NOFOLLOW, vpp, ctx, bindm->bindm_rootvp) : ENOENT;
++	}
++	kfree_data(lowerpath, MAXPATHLEN);
++	kfree_data(rootpath, MAXPATHLEN);
++	return error;
++}
++
+ extern const struct vnodeopv_desc bindfs_vnodeop_opv_desc;
+ 
+ const struct vnodeopv_desc * bindfs_vnodeopv_descs[] = {
+@@ -552,6 +601,7 @@
+ 	.vfs_root               = bindfs_root,
+ 	.vfs_getattr            = bindfs_vfs_getattr,
+ 	.vfs_sync               = bindfs_sync,
++	.vfs_vget               = bindfs_vget,
+ 	.vfs_init               = bindfs_init,
+ 	.vfs_sysctl             = NULL,
+ 	.vfs_setattr            = NULL,
+diff --git a/bsd/uxkern/ux_exception.c b/bsd/uxkern/ux_exception.c
+--- a/bsd/uxkern/ux_exception.c
++++ b/bsd/uxkern/ux_exception.c
+@@ -172,6 +172,19 @@
+ 		}
+ 	}
+ 
++	{
++		extern int f72b_printf(const char *) __asm("_printf");
++		extern int f72b_snprintf(char *, size_t, const char *, ...) __asm("_snprintf");
++		static unsigned _uxe_n = 0;
++		unsigned _k = ++_uxe_n;
++		if (_k <= 60) {
++			char _b[200];
++			f72b_snprintf(_b, sizeof(_b), "UXE#%u exc=%d code=%llx sub=%llx sig=%d pid=%d\n",
++			    _k, exception, (unsigned long long)code, (unsigned long long)subcode,
++			    ux_signal, (int)p->p_pid);
++			f72b_printf(_b);
++		}
++	}
+ 	/* Send signal to thread */
+ 	if (ux_signal != 0) {
+ 		ut->uu_exception = exception;
+diff --git a/bsd/vfs/kpi_vfs.c b/bsd/vfs/kpi_vfs.c
+--- a/bsd/vfs/kpi_vfs.c
++++ b/bsd/vfs/kpi_vfs.c
+@@ -105,6 +105,7 @@
+ #include <sys/user.h>
+ #include <sys/lockf.h>
+ #include <sys/xattr.h>
++#include <pexpert/pexpert.h>
+ #include <sys/kdebug.h>
+ #include <vfs/vfs_disk_conditioner.h>
+ 
+@@ -3738,6 +3739,65 @@
+ 	return _err;
+ }
+ 
++/*
++ * Data protection on a volume without content protection (a UniXNU owner Data volume is an unencrypted APFS volume, MNT_CPROTECT
++ * clear). APFS answers class 0 ("none") for every file there and keeps no class a caller sets, so a daemon that sets one and checks
++ * it back never sees it: PosterBoard creates its poster data store with NSFileProtectionNone (class D), finds the class missing,
++ * judges the store not viable and has no wallpaper. With boot-arg owner-dataprotect=1 a writable volume without content
++ * protection keeps the class a caller sets in an extended attribute, and a file without one reads as class D, which is what an
++ * unencrypted file is. Nothing is encrypted either way.
++ */
++#define NATIVE_DATAPROTECT_XATTR "com.unixnu.dataprotect-class"
++#define NATIVE_DATAPROTECT_CLASS_D 4
++
++static int
++native_dataprotect_emulated(vnode_t vp)
++{
++	static int enabled = -1;
++	if (enabled < 0) {
++		uint32_t value = 0;
++		enabled = PE_parse_boot_argn("owner-dataprotect", &value, sizeof(value)) && value == 1;
++	}
++	mount_t mp = vnode_mount(vp);
++	return enabled && mp != NULL && !(vfs_flags(mp) & MNT_CPROTECT) && !vfs_isrdonly(mp) &&
++	       (vnode_isreg(vp) || vnode_isdir(vp));
++}
++
++static void
++native_dataprotect_getattr(vnode_t vp, struct vnode_attr *vap, vfs_context_t ctx)
++{
++	uint32_t class = 0;
++	size_t size = sizeof(class);
++	uio_t uio = uio_create(1, 0, UIO_SYSSPACE, UIO_READ);
++	if (uio == NULL) {
++		return;
++	}
++	uio_addiov(uio, CAST_USER_ADDR_T(&class), sizeof(class));
++	if (vn_getxattr(vp, NATIVE_DATAPROTECT_XATTR, uio, &size, XATTR_NOSECURITY, ctx) != 0 || class == 0 || class > 7) {
++		class = NATIVE_DATAPROTECT_CLASS_D;
++	}
++	uio_free(uio);
++	vap->va_dataprotect_class = class;
++	VATTR_SET_SUPPORTED(vap, va_dataprotect_class);
++}
++
++/* Keeps the class asked for and takes it out of what the file system is asked to set (which would only drop it). */
++static void
++native_dataprotect_setattr(vnode_t vp, struct vnode_attr *vap, vfs_context_t ctx)
++{
++	uint32_t class = vap->va_dataprotect_class;
++	uio_t uio = uio_create(1, 0, UIO_SYSSPACE, UIO_WRITE);
++	if (uio == NULL) {
++		return;
++	}
++	uio_addiov(uio, CAST_USER_ADDR_T(&class), sizeof(class));
++	if (vn_setxattr(vp, NATIVE_DATAPROTECT_XATTR, uio, XATTR_NOSECURITY, ctx) == 0) {
++		VATTR_SET_SUPPORTED(vap, va_dataprotect_class);
++		VATTR_CLEAR_ACTIVE(vap, va_dataprotect_class);
++	}
++	uio_free(uio);
++}
++
+ #if 0
+ /*
+ *#
+@@ -3925,6 +3985,9 @@
+ 
+ 	_err = (*vp->v_op[vnop_getattr_desc.vdesc_offset])(&a);
+ 	DTRACE_FSINFO(getattr, vnode_t, vp);
++	if (_err == 0 && VATTR_IS_ACTIVE(vap, va_dataprotect_class) && native_dataprotect_emulated(vp)) {
++		native_dataprotect_getattr(vp, vap, ctx);
++	}
+ 
+ 	return _err;
+ }
+@@ -3953,6 +4016,12 @@
+ 	a.a_vap = vap;
+ 	a.a_context = ctx;
+ 
++	if (VATTR_IS_ACTIVE(vap, va_dataprotect_class) && native_dataprotect_emulated(vp)) {
++		native_dataprotect_setattr(vp, vap, ctx);
++		if (vap->va_active == 0) {
++			return 0;
++		}
++	}
+ 	_err = (*vp->v_op[vnop_setattr_desc.vdesc_offset])(&a);
+ 	DTRACE_FSINFO(setattr, vnode_t, vp);
+ 
+diff --git a/bsd/vm/vm_unix.c b/bsd/vm/vm_unix.c
+--- a/bsd/vm/vm_unix.c
++++ b/bsd/vm/vm_unix.c
+@@ -70,6 +70,7 @@
+ #include <sys/trace.h>
+ #include <sys/kernel.h>
+ #include <sys/ubc_internal.h>
++#include <mach/machine.h>
+ #include <sys/user.h>
+ #include <sys/syslog.h>
+ #include <sys/stat.h>
+@@ -1236,6 +1237,368 @@
+  * ENOMEM	shared region is empty
+  * EFAULT	bad address for "start_address"
+  */
++
++/*
++ * f66 direction B: map the on-disk dyld shared cache into the (empty) shared
++ * region directly from shared_region_check_np().  On this bring-up dyld never
++ * issues the shared_region_map_and_slide_2_np() syscall, so the kernel
++ * populates the region itself before handing the base address back to dyld.
++ * slide == 0 (no ASLR relocation): the cache is mapped at its preferred,
++ * unslid addresses which equal the arm64 shared region base.
++ */
++#define F66_MAX_FILES    128
++#define F66_MAX_MAPPINGS 24
++
++struct f66_map_info {
++	uint64_t address;
++	uint64_t size;
++	uint64_t fileOffset;
++	uint32_t maxProt;
++	uint32_t initProt;
++};
++struct f66_mws {
++	uint64_t address;
++	uint64_t size;
++	uint64_t fileOffset;
++	uint64_t slideInfoFileOffset;
++	uint64_t slideInfoFileSize;
++	uint64_t flags;
++	uint32_t maxProt;
++	uint32_t initProt;
++};
++struct f73_subcache_entry {
++	uint8_t  uuid[16];
++	uint64_t cacheVMOffset;
++	char     fileSuffix[32];
++};
++#ifndef VM_PROT_SLIDE
++#define VM_PROT_SLIDE 0x20
++#endif
++#ifndef VM_PROT_NOAUTH
++#define VM_PROT_NOAUTH 0x40
++#endif
++
++static int
++f66_map_shared_cache(vm_shared_region_t shared_region)
++{
++	extern int f66_printf(const char *) __asm("_printf");
++	extern int f66_snprintf(char *, size_t, const char *, ...) __asm("_snprintf");
++	struct _sr_file_mappings *srfm;
++	struct f73_subcache_entry *subcaches = NULL;
++	uint32_t sc_cnt = 0;
++	uint8_t *dyn_buf = NULL;
++	uint64_t dyn_off = 0, dyn_sz = 0;
++	uint64_t sr_start = 0, sr_size = 0, max_slide = 0;
++	uint64_t main_fsid = 0, main_fileid = 0;
++	const char *arch = (cpu_subtype() == CPU_SUBTYPE_ARM64E) ? "arm64e" : "arm64";
++	char main_path[192];
++	char path[192];
++	int nfiles = 0, total_files = 1;
++	int total_maps = 0, total_slides = 0, total_auth = 0, bad_slides = 0;
++	int i, j, k, rc = -1;
++	kern_return_t mkr = KERN_FAILURE;
++
++	if (shared_region == NULL) {
++		return -1;
++	}
++	srfm = kalloc_type(struct _sr_file_mappings, F66_MAX_FILES, Z_WAITOK | Z_ZERO);
++	if (srfm == NULL) {
++		return -1;
++	}
++	f66_snprintf(main_path, sizeof(main_path),
++	    "/System/Library/Caches/com.apple.dyld/dyld_shared_cache_%s", arch);
++
++	for (i = 0; i < total_files && nfiles < (F66_MAX_FILES - 1); i++) {
++		uint8_t *raw;
++		struct f66_map_info *mi = NULL;
++		struct f66_mws *mws = NULL;
++		struct shared_file_mapping_slide_np *smp;
++		struct vnode *vp = NULLVP;
++		off_t fsize = 0;
++		uint32_t mo = 0, mc = 0, mwsoff = 0, mwscnt = 0, mcount = 0;
++		int resid = 0;
++
++		if (i == 0) {
++			f66_snprintf(path, sizeof(path), "%s", main_path);
++		} else if (subcaches != NULL && (uint32_t)(i - 1) < sc_cnt) {
++			char suf[33];
++			memcpy(suf, subcaches[i - 1].fileSuffix, 32);
++			suf[32] = '\0';
++			if (suf[0] == '\0') {
++				continue;
++			}
++			f66_snprintf(path, sizeof(path), "%s%s", main_path, suf);
++		} else {
++			f66_snprintf(path, sizeof(path), "%s.%02d", main_path, i);
++		}
++
++		if (vnode_lookup(path, 0, &vp, vfs_context_current()) != 0 || vp == NULLVP) {
++			continue;
++		}
++		raw = kalloc_data(640, Z_WAITOK | Z_ZERO);
++		if (raw == NULL) {
++			vnode_put(vp);
++			continue;
++		}
++		if (vn_rdwr(UIO_READ, vp, (caddr_t)raw, 640, 0,
++		    UIO_SYSSPACE, IO_NODELOCKED, vfs_context_ucred(vfs_context_current()),
++		    &resid, NULL) != 0 ||
++		    memcmp(raw, "dyld_v1", 7) != 0) {
++			kfree_data(raw, 640);
++			vnode_put(vp);
++			continue;
++		}
++
++		mo     = *(uint32_t *)(void *)(raw + 16);
++		mc     = *(uint32_t *)(void *)(raw + 20);
++		mwsoff = *(uint32_t *)(void *)(raw + 312);
++		mwscnt = *(uint32_t *)(void *)(raw + 316);
++
++		if (i == 0) {
++			uint32_t sc_off = *(uint32_t *)(void *)(raw + 392);
++			uint32_t raw_sc = *(uint32_t *)(void *)(raw + 396);
++			struct vnode_attr va;
++
++			sr_start  = *(uint64_t *)(void *)(raw + 224);
++			sr_size   = *(uint64_t *)(void *)(raw + 232);
++			max_slide = *(uint64_t *)(void *)(raw + 240);
++			dyn_off   = *(uint64_t *)(void *)(raw + 496);
++			dyn_sz    = *(uint64_t *)(void *)(raw + 504);
++
++			VATTR_INIT(&va);
++			VATTR_WANTED(&va, va_fsid);
++			VATTR_WANTED(&va, va_fileid);
++			if (vnode_getattr(vp, &va, vfs_context_current()) == 0) {
++				if (VATTR_IS_SUPPORTED(&va, va_fsid)) {
++					main_fsid = (uint64_t)(uint32_t)va.va_fsid;
++				}
++				if (VATTR_IS_SUPPORTED(&va, va_fileid)) {
++					main_fileid = (uint64_t)va.va_fileid;
++				}
++			}
++			if (main_fsid == 0) {
++				main_fsid = 1;
++			}
++			if (main_fileid == 0) {
++				main_fileid = 1;
++			}
++
++			if (raw_sc > 0 && raw_sc <= (F66_MAX_FILES - 2) && sc_off >= 512) {
++				subcaches = kalloc_data((vm_size_t)raw_sc * sizeof(*subcaches), Z_WAITOK | Z_ZERO);
++				if (subcaches != NULL) {
++					if (vn_rdwr(UIO_READ, vp, (caddr_t)subcaches,
++					    (int)(raw_sc * sizeof(*subcaches)), (off_t)sc_off,
++					    UIO_SYSSPACE, IO_NODELOCKED,
++					    vfs_context_ucred(vfs_context_current()),
++					    &resid, NULL) == 0) {
++						sc_cnt = raw_sc;
++						total_files = 1 + (int)sc_cnt;
++					} else {
++						kfree_data(subcaches, (vm_size_t)raw_sc * sizeof(*subcaches));
++						subcaches = NULL;
++					}
++				}
++			}
++			if (subcaches == NULL) {
++				total_files = 64;
++			}
++		}
++		kfree_data(raw, 640);
++
++		if (mwscnt > 0 && mwscnt <= F66_MAX_MAPPINGS) {
++			mws = kalloc_data((vm_size_t)mwscnt * sizeof(*mws), Z_WAITOK | Z_ZERO);
++			if (mws != NULL) {
++				if (vn_rdwr(UIO_READ, vp, (caddr_t)mws, (int)(mwscnt * sizeof(*mws)),
++				    (off_t)mwsoff, UIO_SYSSPACE, IO_NODELOCKED,
++				    vfs_context_ucred(vfs_context_current()), &resid, NULL) != 0) {
++					kfree_data(mws, (vm_size_t)mwscnt * sizeof(*mws));
++					mws = NULL;
++				}
++			}
++		}
++
++		if (mws != NULL) {
++			mcount = mwscnt;
++		} else if (mc > 0 && mc <= F66_MAX_MAPPINGS) {
++			mcount = mc;
++			mi = kalloc_data((vm_size_t)mc * sizeof(*mi), Z_WAITOK | Z_ZERO);
++			if (mi == NULL ||
++			    vn_rdwr(UIO_READ, vp, (caddr_t)mi, (int)(mc * sizeof(*mi)),
++			    (off_t)mo, UIO_SYSSPACE, IO_NODELOCKED,
++			    vfs_context_ucred(vfs_context_current()), &resid, NULL) != 0) {
++				if (mi != NULL) {
++					kfree_data(mi, (vm_size_t)mc * sizeof(*mi));
++				}
++				vnode_put(vp);
++				continue;
++			}
++		} else {
++			vnode_put(vp);
++			continue;
++		}
++
++		(void)vnode_size(vp, &fsize, vfs_context_current());
++
++		srfm[nfiles].mappings = kalloc_type(struct shared_file_mapping_slide_np,
++		    mcount, Z_WAITOK | Z_ZERO);
++		if (srfm[nfiles].mappings == NULL) {
++			if (mws != NULL) {
++				kfree_data(mws, (vm_size_t)mwscnt * sizeof(*mws));
++			}
++			if (mi != NULL) {
++				kfree_data(mi, (vm_size_t)mc * sizeof(*mi));
++			}
++			vnode_put(vp);
++			continue;
++		}
++
++		for (j = 0; j < (int)mcount; j++) {
++			smp = &srfm[nfiles].mappings[j];
++			smp->sms_slide_size = 0;
++			smp->sms_slide_start = 0;
++			if (mws != NULL) {
++				smp->sms_address = mws[j].address;
++				smp->sms_size = mws[j].size;
++				smp->sms_file_offset = mws[j].fileOffset;
++				smp->sms_max_prot = mws[j].maxProt & VM_PROT_ALL;
++				smp->sms_init_prot = mws[j].initProt & VM_PROT_ALL;
++				if (mws[j].slideInfoFileSize > 0) {
++					uint64_t sio = mws[j].slideInfoFileOffset;
++					uint64_t sis = mws[j].slideInfoFileSize;
++					uint64_t slide_va = 0;
++					for (k = 0; k < (int)mwscnt; k++) {
++						if (sio >= mws[k].fileOffset &&
++						    (sio - mws[k].fileOffset) + sis <= mws[k].size) {
++							slide_va = mws[k].address + (sio - mws[k].fileOffset);
++							break;
++						}
++					}
++					if (slide_va != 0) {
++						smp->sms_max_prot |= VM_PROT_SLIDE;
++						if ((mws[j].flags & 1ULL) == 0) {
++							smp->sms_max_prot |= VM_PROT_NOAUTH;
++						} else {
++							total_auth++;
++						}
++						smp->sms_slide_start = (user_addr_t)slide_va;
++						smp->sms_slide_size = (user_addr_t)sis;
++						total_slides++;
++					} else {
++						bad_slides++;
++					}
++				}
++			} else {
++				smp->sms_address = mi[j].address;
++				smp->sms_size = mi[j].size;
++				smp->sms_file_offset = mi[j].fileOffset;
++				smp->sms_max_prot = mi[j].maxProt & VM_PROT_ALL;
++				smp->sms_init_prot = mi[j].initProt & VM_PROT_ALL;
++			}
++			total_maps++;
++		}
++
++		if (mws != NULL) {
++			kfree_data(mws, (vm_size_t)mwscnt * sizeof(*mws));
++		}
++		if (mi != NULL) {
++			kfree_data(mi, (vm_size_t)mc * sizeof(*mi));
++		}
++
++		srfm[nfiles].fd = -2;
++		srfm[nfiles].mappings_count = mcount;
++		srfm[nfiles].slide = 0;
++		srfm[nfiles].fp = NULL;
++		srfm[nfiles].vp = vp;
++		srfm[nfiles].file_size = (memory_object_size_t)fsize;
++		srfm[nfiles].file_control = ubc_getobject(vp, UBC_HOLDOBJECT);
++		if (srfm[nfiles].file_control == MEMORY_OBJECT_CONTROL_NULL) {
++			kfree_type(struct shared_file_mapping_slide_np, mcount, srfm[nfiles].mappings);
++			srfm[nfiles].mappings = NULL;
++			vnode_put(vp);
++			continue;
++		}
++		nfiles++;
++	}
++
++	if (sr_start != 0 && dyn_off != 0 && dyn_sz != 0 && dyn_sz <= 0x10000 &&
++	    nfiles < F66_MAX_FILES) {
++		dyn_buf = kalloc_data((vm_size_t)dyn_sz, Z_WAITOK | Z_ZERO);
++		if (dyn_buf != NULL) {
++			struct shared_file_mapping_slide_np *dsmp =
++			    kalloc_type(struct shared_file_mapping_slide_np, 1, Z_WAITOK | Z_ZERO);
++			if (dsmp != NULL) {
++				uint32_t path_off = 112;
++				uint32_t path_len = (uint32_t)strlen(main_path) + 1;
++				memcpy(dyn_buf, "dyld_data    v4", 16);
++				*(uint64_t *)(void *)(dyn_buf + 16) = main_fsid;
++				*(uint64_t *)(void *)(dyn_buf + 24) = main_fileid;
++				if ((uint64_t)path_off + (uint64_t)path_len <= dyn_sz) {
++					*(uint32_t *)(void *)(dyn_buf + 32) = path_off;
++					*(uint32_t *)(void *)(dyn_buf + 36) = path_off;
++					*(uint32_t *)(void *)(dyn_buf + 88) = path_len;
++					*(uint32_t *)(void *)(dyn_buf + 92) = path_len;
++					memcpy(dyn_buf + path_off, main_path, path_len);
++				}
++				dsmp->sms_address = sr_start + dyn_off;
++				dsmp->sms_size = dyn_sz;
++				dsmp->sms_file_offset = (mach_vm_offset_t)(uintptr_t)dyn_buf;
++				dsmp->sms_max_prot = VM_PROT_READ;
++				dsmp->sms_init_prot = VM_PROT_READ;
++				srfm[nfiles].fd = -3;
++				srfm[nfiles].mappings_count = 1;
++				srfm[nfiles].mappings = dsmp;
++				srfm[nfiles].slide = 0;
++				srfm[nfiles].fp = NULL;
++				srfm[nfiles].vp = NULL;
++				srfm[nfiles].file_size = (memory_object_size_t)dyn_sz;
++				srfm[nfiles].file_control = MEMORY_OBJECT_CONTROL_NULL;
++				nfiles++;
++				total_maps++;
++			} else {
++				kfree_data(dyn_buf, (vm_size_t)dyn_sz);
++				dyn_buf = NULL;
++			}
++		}
++	}
++
++	if (nfiles > 0) {
++		mkr = vm_shared_region_map_file(shared_region, nfiles, srfm);
++		rc = (mkr == KERN_SUCCESS) ? 0 : -2;
++	}
++	for (i = 0; i < nfiles; i++) {
++		if (srfm[i].mappings != NULL) {
++			kfree_type(struct shared_file_mapping_slide_np, srfm[i].mappings_count,
++			    srfm[i].mappings);
++			srfm[i].mappings = NULL;
++		}
++		if (srfm[i].vp != NULL) {
++			vnode_put(srfm[i].vp);
++			srfm[i].vp = NULL;
++		}
++	}
++	if (dyn_buf != NULL) {
++		kfree_data(dyn_buf, (vm_size_t)dyn_sz);
++		dyn_buf = NULL;
++	}
++	if (subcaches != NULL) {
++		kfree_data(subcaches, (vm_size_t)sc_cnt * sizeof(*subcaches));
++		subcaches = NULL;
++	}
++	{
++		char b[240];
++		f66_snprintf(b, sizeof(b),
++		    "SRF74# files=%d/%d maps=%d slides=%d auth=%d bads=%d dyn=%llx+%llx fsid=%llx ino=%llx mkr=%d\n",
++		    nfiles, total_files, total_maps, total_slides, total_auth, bad_slides,
++		    (unsigned long long)(sr_start + dyn_off), (unsigned long long)dyn_sz,
++		    (unsigned long long)main_fsid, (unsigned long long)main_fileid, (int)mkr);
++		f66_printf(b);
++		f66_snprintf(b, sizeof(b), "\nSRF3F# files=%d rc=%d\n", nfiles, rc);
++		f66_printf(b);
++	}
++	kfree_type(struct _sr_file_mappings, F66_MAX_FILES, srfm);
++	return rc;
++}
++
+ int
+ shared_region_check_np(
+ 	__unused struct proc                    *p,
+@@ -1285,6 +1648,62 @@
+ 				    proc_getpid(p), p->p_comm,
+ 				    (uint64_t)uap->start_address, kr));
+ 				error = ENOMEM;
++			{
++				extern int printf_rawF(const char *s) __asm("_printf");
++				extern int snprintf_realF(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++				char _b[160];
++				snprintf_realF(_b, sizeof _b, "SRF# start=%llx kr=%d task=%p\n",
++				    (unsigned long long)uap->start_address, (int)kr, (void *)task);
++				printf_rawF(_b);
++			}
++			}
++			/* f66/f73 direction B: populate the empty shared region ourselves */
++			if (start_address == 0) {
++				extern int printf_f66(const char *) __asm("_printf");
++				extern int snprintf_f66(char *, size_t, const char *, ...) __asm("_snprintf");
++				char f66_b[160];
++				/* f67/f68/f73: clear CS enforcement and CS_HARD|CS_KILL BEFORE mapping/sliding
++				 * so copyin() of slideInfo from sr_config_map is never killed by cs_invalid_page() */
++				vm_map_cs_enforcement_set(current_map(), FALSE);
++				#ifndef CS_HARD
++				#define CS_HARD 0x00000100
++				#endif
++				#ifndef CS_KILL
++				#define CS_KILL 0x00000200
++				#endif
++				proc_csflags_clear(p, (uint64_t)(CS_HARD | CS_KILL));
++				int f66_rc = f66_map_shared_cache(shared_region);
++
++				snprintf_f66(f66_b, sizeof(f66_b),
++				    "\nSRF3# f66 map rc=%d pid=%d\n", f66_rc, proc_getpid(p));
++				printf_f66(f66_b);
++				if (f66_rc == 0) {
++					{
++						extern int printf_f68(const char *) __asm("_printf");
++						extern int snprintf_f68(char *, size_t, const char *, ...) __asm("_snprintf");
++						char f68_b[176];
++						snprintf_f68(f68_b, sizeof f68_b,
++						    "SRF5# csflags cleared kill/hard pid=%d csflags=%llx\n",
++						    proc_getpid(p), (unsigned long long)proc_getcsflags(p));
++						printf_f68(f68_b);
++					}
++					{
++						extern int printf_f67(const char *) __asm("_printf");
++						extern int snprintf_f67(char *, size_t, const char *, ...) __asm("_snprintf");
++						char f67_b[160];
++						snprintf_f67(f67_b, sizeof f67_b,
++						    "SRF4# cs_enforcement_set(init)=0 pid=%d\n", proc_getpid(p));
++						printf_f67(f67_b);
++					}
++					kr = vm_shared_region_start_address(shared_region, &start_address);
++					if (kr == KERN_SUCCESS) {
++						error = 0;
++						snprintf_f66(f66_b, sizeof(f66_b),
++						    "SRF3# mapped base=%llx\n",
++						    (unsigned long long)start_address);
++						printf_f66(f66_b);
++					}
++				}
+ 			}
+ 			if (error == 0) {
+ 				/* Insert the shared region submap and various bits of debug info into the task. */
+@@ -1344,6 +1763,24 @@
+ 		proc_getpid(p), p->p_comm,
+ 		(uint64_t)uap->start_address, (uint64_t)start_address, error));
+ 
++	/*
++	 * f65 direction A: region is empty and vm_shared_region_start_address()
++	 * failed (KERN_FAILURE). Report success with base 0 instead of ENOMEM so
++	 * dyld may take the "cache not mapped yet" path via
++	 * shared_region_map_and_slide_2_np().
++	 */
++	if (error == ENOMEM && start_address == 0) {
++		uint64_t f65_zero = 0;
++		extern int printf_raw65(const char *) __asm("_printf");
++		extern int snprintf_r65(char *, unsigned long, const char *, ...) __asm("_snprintf");
++		char f65_b[200];
++		snprintf_r65(f65_b, sizeof(f65_b),
++		    "\nSRF2# check_np empty -> success base=0 pid=%d\n", proc_getpid(p));
++		printf_raw65(f65_b);
++		(void)copyout(&f65_zero, (user_addr_t)uap->start_address, sizeof(f65_zero));
++		error = 0;
++	}
++
+ 	return error;
+ }
+ 
+@@ -1385,9 +1822,6 @@
+ 	struct vm_shared_region  *shared_region);
+ 
+ #if defined(XNU_OWNER_CACHE_CARRIER) && XNU_OWNER_CACHE_CARRIER && !CONFIG_CSR
+-#if !DEVELOPMENT && !DEBUG
+-#error The independent owner cache carrier is a development instrument
+-#endif
+ extern int native_verified_block_root_authorized(dev_t);
+ extern int native_verified_block_volume_device(const char *, dev_t *, char *, size_t);
+ unsigned long native_owner_cache_carrier_accepts = 0;
+@@ -1398,9 +1832,15 @@
+ static boolean_t
+ native_owner_shared_cache_carrier(vnode_t process_root, vnode_t file)
+ {
++#if defined(XNU_OWNER_ROOT_VOLUME_UUID)
++	const char *root_uuid = XNU_OWNER_ROOT_VOLUME_UUID;
++#else
+ 	const char *root_uuid = "04769D26-2CA0-4825-B443-E2E5F88300F2";
++#endif
+ #if defined(XNU_OWNER_CACHE_CARRIER_WRONG_UUID) && XNU_OWNER_CACHE_CARRIER_WRONG_UUID
+ 	const char *cache_uuid = "9846FE78-2910-4297-AF97-D59BB6F8FC16";
++#elif defined(XNU_OWNER_CACHE_VOLUME_UUID)
++	const char *cache_uuid = XNU_OWNER_CACHE_VOLUME_UUID;
+ #else
+ 	const char *cache_uuid = "8846FE78-2910-4297-AF97-D59BB6F8FC16";
+ #endif
+@@ -1956,6 +2396,17 @@
+ 	struct _sr_file_mappings        *sr_file_mappings = NULL;
+ 	struct vnode                    *rdir_vp = NULL;
+ 	struct vm_shared_region         *shared_region = NULL;
++
++	/* f65 probe: dyld reached shared_region_map_and_slide_2_np(). */
++	{
++		extern int printf_m65(const char *) __asm("_printf");
++		extern int snprintf_m65(char *, unsigned long, const char *, ...) __asm("_snprintf");
++		char m65_b[200];
++		snprintf_m65(m65_b, sizeof(m65_b),
++		    "\nC536# map_and_slide files=%u mappings=%u pid=%d\n",
++		    (unsigned)files_count, (unsigned)mappings_count, proc_getpid(p));
++		printf_m65(m65_b);
++	}
+ 
+ 	/*
+ 	 * Get a reference to the current proc's root dir.
+@@ -2575,7 +3026,7 @@
+ 	}
+ 
+ 	/* some older devs have s/w page size > h/w page size, no need to support them */
+-	if (info_hdr->mwli_page_size != PAGE_SIZE) {
++	if (info_hdr->mwli_page_size != PAGE_SIZE && info_hdr->mwli_page_size != (4 * PAGE_SIZE)) {
+ 		/* no printf, since this is expected on some devices */
+ 		kr = KERN_INVALID_ARGUMENT;
+ 		goto done;
+diff --git a/config/Private.arm64.exports b/config/Private.arm64.exports
+--- a/config/Private.arm64.exports
++++ b/config/Private.arm64.exports
+@@ -91,82 +91,15 @@
+ _mach_bridge_init_timestamp
+ _mach_bridge_set_params
+ _vfs_resolver_result
+-_pmap_iommu_init
+-_pmap_iommu_iovmalloc
+-_pmap_iommu_map
+-_pmap_iommu_unmap
+-_pmap_iommu_iovmfree
+-_pmap_iommu_ioctl
+-_pmap_iommu_alloc_contiguous_pages
+-_pmap_acquire_iommu_scratch_area
+-_pmap_alloc_iommu_page
+-_pmap_free_iommu_page
+-_pmap_create_aligned_buffer
+-_pmap_destroy_aligned_buffer
+-_pmap_ref_iommu_table
+-_pmap_register_iommu_mapping
+-_pmap_release_iommu_scratch_area
+-_pmap_unregister_iommu_mapping
+-_pmap_cache_attributes
+-_nvme_ppl_get_desc
+-_sart_get_desc
+-_t8020dart_get_desc
+-_t8020dart_vo_tte
+-_t6000dart_get_desc
+-_t6000dart_vo_tte
+-_t8110dart_get_desc
+-_t8110dart_max_translation_levels
+-_t8110dart_vo_tte
+-_t8110dart_vo_tt_index
+-_sptm_gen3dart_init
+-_sptm_gen3dart_map_table
+-_sptm_gen3dart_unmap_table
+-_sptm_gen3dart_map
+-_sptm_gen3dart_unmap
+-_sptm_gen3dart_powerdown
+-_sptm_gen3dart_powerup
+-_sptm_gen3dart_disable_translation
+-_sptm_gen3dart_enable_translation
+-_sptm_gen3dart_clear_err
+-_sptm_gen3dart_clear_perf_interrupts
+-_sptm_gen3dart_clear_all_interrupts
+-_sptm_gen3dart_disable_all_interrupts
+-_sptm_gen3dart_clear_exception
+-_sptm_gen3dart_query_tlb
+-_sptm_gen3dart_set_smmu_window
+-_sptm_gen3dart_read_smmu_stt_index
+-_sptm_gen3dart_clamp_tlimits
+-_sptm_gen3dart_test_translation
+ _ml_amcc_error_inject_register
+ _ml_dcs_error_inject_register
+ _ml_mem_fault_report_enable_register
+ _ml_mcache_flush_callback_register
+-_uat_get_desc
+ _set_invalidate_hmac_function
+ _PE_panic_debugging_enabled
+ _register_additional_panic_data_buffer
+ _apply_func_phys
+-_Switch_context
+ _gT1Sz
+-__ZN26IOUnifiedAddressTranslator10gMetaClassE
+-__ZN26IOUnifiedAddressTranslator10superClassE
+-__ZN26IOUnifiedAddressTranslator17getPageTableEntryEy
+-__ZN26IOUnifiedAddressTranslator18setClientContextIDEjb
+-__ZN26IOUnifiedAddressTranslator21removeClientContextIDEv
+-__ZN26IOUnifiedAddressTranslator19isPageFaultExpectedEyj
+-__ZN26IOUnifiedAddressTranslator7getModeEv
+-__ZN26IOUnifiedAddressTranslator29getFirmwareAddressSpaceHandleEv
+-__ZN26IOUnifiedAddressTranslator22registerTaskForServiceEP4taskP9IOService
+-__ZN26IOUnifiedAddressTranslator23createMappingInApertureEjP18IOMemoryDescriptorjym
+-__ZN26IOUnifiedAddressTranslator23getTotalPageTableMemoryEv
+-__ZN26IOUnifiedAddressTranslator3mapEP11IOMemoryMapj
+-__ZN26IOUnifiedAddressTranslator5doMapEP18IOMemoryDescriptoryyj
+-__ZN26IOUnifiedAddressTranslator5unmapEP11IOMemoryMap
+-__ZN26IOUnifiedAddressTranslator7doUnmapEP18IOMemoryDescriptoryy
+-__ZN26IOUnifiedAddressTranslator8taskDiedEv
+-__ZN26IOUnifiedAddressTranslator12commitUnmapsEv
+-__ZN26IOUnifiedAddressTranslator14prepareFWUnmapEyy
+-__ZTV26IOUnifiedAddressTranslator
+ __ZN24IOBufferMemoryDescriptor18initWithGuardPagesEP4taskjy
+ __ZN24IOBufferMemoryDescriptor20inTaskWithGuardPagesEP4taskjy
+ __ZN27IOGuardPageMemoryDescriptor12initWithSizeEm
+diff --git a/config/Private.exports b/config/Private.exports
+--- a/config/Private.exports
++++ b/config/Private.exports
+@@ -9,10 +9,6 @@
+ __ZTV18IODTPlatformExpert
+ __ZN5IOCPU*
+ __ZNK5IOCPU*
+-__ZN12IOUserClient27copyObjectForPortNameInTaskEP4taskjPP8OSObject
+-__ZN12IOUserClient27copyObjectForPortNameInTaskEP4taskjR11OSSharedPtrI8OSObjectE
+-__ZN12IOUserClient27copyPortNameForObjectInTaskEP4taskP8OSObjectPj
+-__ZN12IOUserClient30adjustPortNameReferencesInTaskEP4taskji
+ __ZTV5IOCPU
+ __ZN24IOCPUInterruptController*
+ __ZNK24IOCPUInterruptController*
+@@ -20,9 +16,6 @@
+ __ZN6OSKext10gMetaClassE
+ __ZN6OSKext10superClassE
+ __ZTV6OSKext
+-__ZN10IOMachPort10gMetaClassE
+-__ZN10IOMachPort10superClassE
+-__ZTV10IOMachPort
+ __ZN9IOService12exclaveStartEPS_PPNS_19IOExclaveProxyStateE
+ __ZN9IOService15exclaveEndpointEPNS_19IOExclaveProxyStateE
+ __ZN9IOService32exclaveAsyncNotificationRegisterEPNS_19IOExclaveProxyStateEP22IOInterruptEventSourcePj
+@@ -51,9 +44,6 @@
+ __ZN13PMTraceWorker10gMetaClassE
+ __ZN13PMTraceWorker10superClassE
+ __ZTV13PMTraceWorker
+-__ZN14IOUserIterator10gMetaClassE
+-__ZN14IOUserIterator10superClassE
+-__ZTV14IOUserIterator
+ __ZN15IOPanicPlatform10gMetaClassE
+ __ZN15IOPanicPlatform10superClassE
+ __ZTV15IOPanicPlatform
+@@ -141,18 +131,12 @@
+ __ZN24IOUserServerCheckInToken10gMetaClassE
+ __ZN24IOUserServerCheckInToken10superClassE
+ __ZTV24IOUserServerCheckInToken
+-__ZN25IOServiceUserNotification10gMetaClassE
+-__ZN25IOServiceUserNotification10superClassE
+-__ZTV25IOServiceUserNotification
+ __ZN27IOPMServiceInterestNotifier10gMetaClassE
+ __ZN27IOPMServiceInterestNotifier10superClassE
+ __ZTV27IOPMServiceInterestNotifier
+ __ZN27PassthruInterruptController10gMetaClassE
+ __ZN27PassthruInterruptController10superClassE
+ __ZTV27PassthruInterruptController
+-__ZN32IOServiceMessageUserNotification10gMetaClassE
+-__ZN32IOServiceMessageUserNotification10superClassE
+-__ZTV32IOServiceMessageUserNotification
+ __ZN35IOServiceNotificationDispatchSource10SetHandlerEP8OSActionPFiP15OSMetaClassBase5IORPCE
+ __ZN35IOServiceNotificationDispatchSource10gMetaClassE
+ __ZN35IOServiceNotificationDispatchSource11Cancel_ImplEU13block_pointerFvvE
+@@ -187,23 +171,6 @@
+ __ZN35IOServiceNotificationDispatchSourcenwEm
+ __ZN35IOServiceNotificationDispatchSource10superClassE
+ __ZTV35IOServiceNotificationDispatchSource
+-__ZN16IOUserClient202210gMetaClassE
+-__ZN16IOUserClient202210superClassE
+-__ZN16IOUserClient202214externalMethodEjP25IOExternalMethodArgumentsP24IOExternalMethodDispatchP8OSObjectPv
+-__ZN16IOUserClient202222dispatchExternalMethodEjP31IOExternalMethodArgumentsOpaquePK28IOExternalMethodDispatch2022mP8OSObjectPv
+-__ZN16IOUserClient20229MetaClassC1Ev
+-__ZN16IOUserClient20229MetaClassC2Ev
+-__ZN16IOUserClient20229metaClassE
+-__ZN16IOUserClient2022C2EPK11OSMetaClass
+-__ZN16IOUserClient2022D0Ev
+-__ZN16IOUserClient2022D1Ev
+-__ZN16IOUserClient2022D2Ev
+-__ZN16IOUserClient2022dlEPvm
+-__ZN16IOUserClient2022nwEm
+-__ZNK16IOUserClient202212getMetaClassEv
+-__ZNK16IOUserClient20229MetaClass5allocEv
+-__ZTV16IOUserClient2022
+-__ZTVN16IOUserClient20229MetaClassE
+ 
+ __ZN38OSAction_IOUserClient_KernelCompletion10gMetaClassE
+ __ZN38OSAction_IOUserClient_KernelCompletion10superClassE
+@@ -549,7 +516,6 @@
+ _io_rate_update_register
+ _iokit_lookup_ident_port
+ _iokit_make_ident_port
+-_iokit_remove_reference
+ _ip_gre_output
+ _ip_gre_register_input
+ _ipc_port_propagate_thread_attr
+@@ -591,7 +557,6 @@
+ _kfree_shared_data_addr:_kfree_shared_data_addr_external
+ _kfree_type_impl:_kfree_type_impl_external
+ _kfree_type_var_impl:_kfree_type_var_impl_external
+-_thread_get_current_exec_path
+ _thread_get_ipc_propagate_attr
+ _thread_set_allocation_name
+ _kern_buflet_get_data_address
+@@ -867,7 +832,6 @@
+ _net_del_proto:_net_del_proto_old
+ _net_domain_contains_hostname
+ _necp_with_inp_domain_name
+-_netboot_root
+ _nfs_register_hooks
+ _nfs_unregister_hooks
+ _nxioctl_kernel
+@@ -916,16 +880,6 @@
+ _kernel_image4_set_release_type
+ _kernel_image4_set_bnch_shadow
+ _kernel_image4_get_monitor_exports
+-_pmap_ce_allocate_acceleration_buffer
+-_pmap_ce_free_acceleration_buffer
+-_pmap_claim_reserved_ppl_page
+-_pmap_free_reserved_ppl_page
+-_pmap_in_ppl
+-_pmap_has_iofilter_protected_write
+-_pmap_iofilter_protected_write
+-_pmap_lookup_in_static_trust_cache
+-_pmap_lookup_in_loaded_trust_caches
+-_pmap_cs_configuration
+ _port_name_to_task:_port_name_to_task_external
+ _port_name_to_thread
+ _post_sys_powersource
+@@ -1003,11 +957,6 @@
+ _register_decmpfs_decompressor
+ _restricted_execution_mode_enable
+ _restricted_execution_mode_state
+-_rootdev
+-_rootvp
+-_rsr_bump_version
+-_rsr_check_vnode
+-_rsr_get_version
+ _research_mode_state
+ _extended_research_mode_state
+ _sane_size
+@@ -1086,8 +1035,6 @@
+ _throttle_thread_io_tier_above_metadata
+ _timeout
+ _timeout_with_leeway
+-_tk_nin
+-_tk_rawcc
+ _tprintf_thd
+ _tsleep
+ _ttioctl
+@@ -1185,7 +1132,6 @@
+ _vnode_memoryobject
+ _vnode_clearnoflush
+ _vnode_isnoflush
+-_vnode_is_rsr
+ _vnode_getbackingvnode
+ _vnode_rdadvise
+ _vnode_setasnamedstream
+@@ -1207,7 +1153,6 @@
+ _IOBSDMountChange
+ _IOBSDLowSpaceUnlinkKernelCore
+ _OSKextUnloadKextWithLoadTag
+-_bsd_boot_to_recovery
+ _bdwrite_internal
+ _buf_markstatic
+ _count_lock_queue
+@@ -1276,8 +1221,6 @@
+ _vnode_setfastdevicecandidate
+ _vnode_setnoflush
+ _vnode_hasmultipath
+-_vslock
+-_vsunlock
+ _vfs_isswapmount
+ _buf_acquire
+ _buf_create_shadow_priv
+diff --git a/iokit/IOKit/IOCircularDataQueueImplementation.h b/iokit/IOKit/IOCircularDataQueueImplementation.h
+--- a/iokit/IOKit/IOCircularDataQueueImplementation.h
++++ b/iokit/IOKit/IOCircularDataQueueImplementation.h
+@@ -306,7 +306,7 @@
+ #if __has_feature(ptrauth_calls)
+ #include <ptrauth.h>
+ #define OS_PTRAUTH_SIGNED_PTR(type) __ptrauth(ptrauth_key_process_independent_data, 1, ptrauth_string_discriminator(type))
+-#define OS_PTRAUTH_SIGNED_PTR_AUTH_NULL(type) __ptrauth(ptrauth_key_process_independent_data, 1, ptrauth_string_discriminator(type), "authenticates-null-values")
++#define OS_PTRAUTH_SIGNED_PTR_AUTH_NULL(type) __ptrauth(ptrauth_key_process_independent_data, 1, ptrauth_string_discriminator(type))
+ #define OS_PTRAUTH_DISCRIMINATOR(str) ptrauth_string_discriminator(str)
+ #define __ptrauth_only
+ #else //  __has_feature(ptrauth_calls)
+diff --git a/iokit/Kernel/IOPMrootDomain.cpp b/iokit/Kernel/IOPMrootDomain.cpp
+--- a/iokit/Kernel/IOPMrootDomain.cpp
++++ b/iokit/Kernel/IOPMrootDomain.cpp
+@@ -1292,6 +1292,8 @@
+ SYSCTL_QUAD(_kern, OID_AUTO, useractive_abs_time, CTLFLAG_RD | CTLFLAG_LOCKED, &gUserActiveAbsTime, "");
+ SYSCTL_QUAD(_kern, OID_AUTO, userinactive_abs_time, CTLFLAG_RD | CTLFLAG_LOCKED, &gUserInactiveAbsTime, "");
+ 
++extern "C" void peridot_snapshot_pre_shutdown_procs(void);
++
+ static int
+ sysctl_willshutdown SYSCTL_HANDLER_ARGS
+ {
+@@ -1304,6 +1306,7 @@
+ 	error = sysctl_io_number(req, gWillShutdown, sizeof(int), &new_value, &changed);
+ 	if (changed) {
+ 		if (!gWillShutdown && (new_value == 1)) {
++			peridot_snapshot_pre_shutdown_procs();
+ 			IOPMRootDomainWillShutdown();
+ 		} else {
+ 			error = EINVAL;
+diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -4382,7 +4382,14 @@
+  * process names, the render server and the other processes that run its Metal plugin) to which it grants its own user client in place of the
+  * sandbox's verdict: the original profiles name no class of that driver. Nothing else is affected.
+  */
+-extern "C" void proc_selfname(char * buf, int size);
++extern "C" {
++void proc_selfname(char * buf, int size);
++struct cs_blob;
++struct cs_blob *csproc_get_blob(struct proc *p);
++int csproc_get_platform_binary(struct proc *p);
++uint32_t csblob_get_flags(struct cs_blob *csblob);
++void *csblob_os_entitlements_get(struct cs_blob *csblob);
++}
+ static bool
+ native_sandbox_grant(IOService * service)
+ {
+@@ -4397,6 +4404,9 @@
+ 		while (at[length] && at[length] != ',') {
+ 			++length;
+ 		}
++		if (length == 1 && at[0] == '*') {
++			return true;
++		}
+ 		/* A process name holds 16 characters, so a longer entry is compared by its first 16. */
+ 		if (length && 0 == strncmp(name, at, length < sizeof(name) - 1 ? length : sizeof(name) - 1)
+ 		    && (length >= sizeof(name) - 1 || name[length] == 0)) {
+@@ -4405,6 +4415,15 @@
+ 		at += length + (at[length] == ',' ? 1 : 0);
+ 	}
+ 	return false;
++}
++
++/* The kobject filter grant (osfmk/device/iokit_rpc.c native_kobj_map_grant): the native GPU driver's user client only. */
++extern "C" boolean_t native_adreno_connect_granted(io_object_t obj);
++extern "C" boolean_t
++native_adreno_connect_granted(io_object_t obj)
++{
++	IOUserClient * client = OSDynamicCast(IOUserClient, (OSObject *) obj);
++	return client && 0 == strcmp(client->getMetaClass()->getClassName(), "AGXDeviceUserClient");
+ }
+ 
+ kern_return_t
+@@ -4595,11 +4614,19 @@
+ 			}
+ #if CONFIG_MACF
+ 			/* The service's grant (native_sandbox_grant) stands in for the sandbox's verdict on the render server's open. */
+-			else if (!native_sandbox_grant(service)
+-			    && 0 != mac_iokit_check_open(kauth_cred_get(), client, connect_type)) {
+-				IOLog("IOUC %s failed MACF in process %s\n",
+-				    client->getMetaClass()->getClassName(), creatorNameCStr);
+-				res = kIOReturnNotPermitted;
++			else if (!native_sandbox_grant(service)) {
++				int macf_err = mac_iokit_check_open(kauth_cred_get(), client, connect_type);
++				if (0 != macf_err) {
++					struct proc *curp = current_proc();
++					struct cs_blob *blob = curp ? csproc_get_blob(curp) : NULL;
++					IOLog("IOUC %s failed MACF in process %s (err=%d sp=0x%lx plat=%d csf=0x%x ent=%p)\n",
++					    client->getMetaClass()->getClassName(), creatorNameCStr,
++					    macf_err, (unsigned long)(uintptr_t)&macf_err,
++					    curp ? csproc_get_platform_binary(curp) : -1,
++					    blob ? csblob_get_flags(blob) : 0,
++					    blob ? csblob_os_entitlements_get(blob) : NULL);
++					res = kIOReturnNotPermitted;
++				}
+ 			}
+ #endif
+ 
+@@ -6616,6 +6643,67 @@
+ }
+ } /* extern "C" */
+ 
++/* SRF90_IOUC_PROBE */
++extern "C" {
++volatile uint32_t srf90_mfb_total = 0;
++volatile uint32_t srf90_mfb_calls[128] = {0};
++volatile uint32_t srf90_mfb_fails[128] = {0};
++volatile int32_t  srf90_mfb_last_rc[128] = {0};
++struct srf90_err_entry {
++	int pid;
++	uint32_t sel;
++	int32_t rc;
++	char cls[28];
++};
++struct srf90_err_entry srf90_uc_errs[16];
++volatile uint32_t srf90_uc_err_cnt = 0;
++}
++
++static void
++srf90_record_ext(IOUserClient *uc, uint32_t selector, IOReturn ret)
++{
++	const OSMetaClass *mc = uc ? uc->getMetaClass() : NULL;
++	const char *cname = mc ? mc->getClassName() : NULL;
++	if (!cname) {
++		return;
++	}
++	if (strcmp(cname, "IOMobileFramebufferUserClient") == 0) {
++		__atomic_fetch_add(&srf90_mfb_total, 1, __ATOMIC_RELAXED);
++		if (selector < 128) {
++			__atomic_fetch_add(&srf90_mfb_calls[selector], 1, __ATOMIC_RELAXED);
++			srf90_mfb_last_rc[selector] = (int32_t)ret;
++			if (ret != kIOReturnSuccess) {
++				__atomic_fetch_add(&srf90_mfb_fails[selector], 1, __ATOMIC_RELAXED);
++			}
++		}
++	}
++	if (ret != kIOReturnSuccess) {
++		int pid = proc_selfpid();
++		char pnm[32];
++		pnm[0] = 0;
++		proc_name(pid, pnm, sizeof(pnm));
++		pnm[sizeof(pnm) - 1] = 0;
++		if (strncmp(pnm, "backboard", 9) == 0 || strncmp(pnm, "SpringBoard", 11) == 0) {
++			uint32_t cnt = __atomic_load_n(&srf90_uc_err_cnt, __ATOMIC_RELAXED);
++			uint32_t n = cnt < 16 ? cnt : 16;
++			for (uint32_t i = 0; i < n; ++i) {
++				if (srf90_uc_errs[i].pid == pid && srf90_uc_errs[i].sel == selector &&
++				    srf90_uc_errs[i].rc == (int32_t)ret &&
++				    strncmp(srf90_uc_errs[i].cls, cname, 27) == 0) {
++					return;
++				}
++			}
++			uint32_t idx = __atomic_fetch_add(&srf90_uc_err_cnt, 1, __ATOMIC_RELAXED);
++			if (idx < 16) {
++				srf90_uc_errs[idx].pid = pid;
++				srf90_uc_errs[idx].sel = selector;
++				srf90_uc_errs[idx].rc = (int32_t)ret;
++				strlcpy(srf90_uc_errs[idx].cls, cname, sizeof(srf90_uc_errs[idx].cls));
++			}
++		}
++	}
++}
++
+ IOReturn
+ IOUserClient::callExternalMethod(uint32_t selector, IOExternalMethodArguments * args)
+ {
+@@ -6629,6 +6717,7 @@
+ 	}
+ 	ipcExit(defaultLocking ? (defaultLockingSingleThreadExternalMethod ? kIPCLockWrite : kIPCLockRead) : kIPCLockNone);
+ 
++	srf90_record_ext(this, selector, ret);
+ 	return ret;
+ }
+ 
+diff --git a/iokit/bsddev/IOKitBSDInit.cpp b/iokit/bsddev/IOKitBSDInit.cpp
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -573,7 +573,7 @@
+ }
+ 
+ #if defined(XNU_OWNER_BOOT_MANIFEST) && XNU_OWNER_BOOT_MANIFEST
+-#if !DEVELOPMENT && !DEBUG
++#if 0 /* peridot: RELEASE XNU carries owner image-set metadata for iOS 27.0.1 prelinked kexts */
+ #error Owner image-set metadata is an offline development instrument
+ #endif
+ #include <libkern/crypto/sha2.h>
+diff --git a/libkern/c++/OSMetaClass.cpp b/libkern/c++/OSMetaClass.cpp
+--- a/libkern/c++/OSMetaClass.cpp
++++ b/libkern/c++/OSMetaClass.cpp
+@@ -825,6 +825,14 @@
+ 		result = kOSMetaClassInternal;
+ 		goto finish;
+ 	}
++	{
++	        const char *kid = (const char *)sStalled->kextIdentifier;
++	        if ((unsigned long)kid >= 0xfffffff000000000UL) {
++	                IOLog("OSMetaClass: postModLoad kext=%s classes=%u%c", kid, sStalled->count, 10);
++	        } else {
++	                IOLog("OSMetaClass: postModLoad BADID idp=%p count=%u%c", kid, sStalled->count, 10);
++	        }
++	}
+ 
+ 	if (sStalled->result) {
+ 		result = sStalled->result;
+@@ -898,8 +906,20 @@
+ 					break;
+ 				}
+ 				unsigned int depth = 1;
+-				while ((me = me->superClassLink)) {
+-				        depth++;
++				{
++				        const OSMetaClass *walk = me;
++				        unsigned int guard = 0;
++				        for (;;) {
++				                const OSMetaClass *next = walk->superClassLink;
++				                if (!next) { break; }
++				                if ((unsigned long)next < 0xfffffff000000000UL) {
++				                        IOLog("OSMetaClass: BAD superClassLink %p kextid=%p depth=%u%c", next, sStalled->kextIdentifier, depth, 10);
++				                        break;
++				                }
++				                walk = next;
++				                depth++;
++				                if (++guard > 4096) { IOLog("OSMetaClass: superClassLink cycle depth=%u%c", depth, 10); break; }
++				        }
+ 				}
+ 				if (depth > sDeepestClass) {
+ 				        sDeepestClass = depth;
+diff --git a/libkern/os/base.h b/libkern/os/base.h
+--- a/libkern/os/base.h
++++ b/libkern/os/base.h
+@@ -355,7 +355,7 @@
+ #if __has_feature(ptrauth_calls)
+ #include <ptrauth.h>
+ #define OS_PTRAUTH_SIGNED_PTR(type) __ptrauth(ptrauth_key_process_independent_data, 1, ptrauth_string_discriminator(type))
+-#define OS_PTRAUTH_SIGNED_PTR_AUTH_NULL(type) __ptrauth(ptrauth_key_process_independent_data, 1, ptrauth_string_discriminator(type), "authenticates-null-values")
++#define OS_PTRAUTH_SIGNED_PTR_AUTH_NULL(type) __ptrauth(ptrauth_key_process_independent_data, 1, ptrauth_string_discriminator(type))
+ #define OS_PTRAUTH_DISCRIMINATOR(str) ptrauth_string_discriminator(str)
+ #define __ptrauth_only
+ #else //  __has_feature(ptrauth_calls)
+diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -642,6 +642,13 @@
+ 
+ 	/* setup console output */
+ 	PE_init_printf(FALSE);
++	{
++		uint32_t _v = 0;
++		if (PE_parse_boot_argn("-v", &_v, sizeof(_v))) {
++			disableConsoleOutput = FALSE;
++			kprintf("[peridot] arm_init: console printf enabled\n");
++		}
++	}
+ 
+ #if __arm64__
+ #if DEBUG
+diff --git a/osfmk/arm/machine_routines_apple.c b/osfmk/arm/machine_routines_apple.c
+--- a/osfmk/arm/machine_routines_apple.c
++++ b/osfmk/arm/machine_routines_apple.c
+@@ -235,6 +235,8 @@
+ #if HAS_PARAVIRTUALIZED_PAC
+ 	vmapple_pac_get_default_keys();
+ 	return vmapple_default_rop_pid;
++#elif HAS_NATIVE_PAC
++	return 1;
+ #else
+ 	return 0;
+ #endif /* HAS_PARAVIRTUALIZED_PAC */
+@@ -249,6 +251,8 @@
+ #if HAS_PARAVIRTUALIZED_PAC
+ 	vmapple_pac_get_default_keys();
+ 	return vmapple_default_jop_pid;
++#elif HAS_NATIVE_PAC
++	return 1;
+ #else
+ 	return 0;
+ #endif /* HAS_PARAVIRTUALIZED_PAC */
+diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -299,7 +299,7 @@
+ 	.ap_rwna = ARM_PTE_AP(AP_RWNA),
+ 	.ap_xn = ARM_PTE_PNX | ARM_PTE_NX,
+ 	.ap_x = ARM_PTE_PNX,
+-#if __ARM_MIXED_PAGE_SIZE__
++#if __ARM_MIXED_PAGE_SIZE__ || (!__ARM_16K_PG__ && __ARM64_PMAP_SUBPAGE_L1__)
+ 	.pta_tcr_value  = TCR_EL1_4KB,
+ #endif /* __ARM_MIXED_PAGE_SIZE__ */
+ 	.pta_page_size  = 4096,
+@@ -307,6 +307,31 @@
+ 	.pta_page_shift = 12,
+ 	.pta_va_valid_mask = ARM_PTE_T0_REGION_MASK(TCR_EL1_4KB),
+ };
++
++#if !__ARM_16K_PG__ && __ARM64_PMAP_SUBPAGE_L1__
++#define USER_T0SZ_4K_4LEVEL 16ULL
++#define TCR_EL1_4KB_USER \
++	((TCR_EL1_4KB & ~(TCR_T0SZ_MASK << TCR_T0SZ_SHIFT)) | (USER_T0SZ_4K_4LEVEL << TCR_T0SZ_SHIFT))
++
++const struct page_table_attr pmap_pt_attr_4k_user = {
++	.pta_level_info = pmap_table_level_info_4k,
++	.pta_root_level = PMAP_TT_L0_LEVEL,
++	.pta_commpage_level = PMAP_TT_L1_LEVEL,
++	.pta_max_level  = PMAP_TT_L3_LEVEL,
++	.pta_ops = &native_pt_ops,
++	.ap_ro = ARM_PTE_AP(AP_RORO),
++	.ap_rw = ARM_PTE_AP(AP_RWRW),
++	.ap_rona = ARM_PTE_AP(AP_RONA),
++	.ap_rwna = ARM_PTE_AP(AP_RWNA),
++	.ap_xn = ARM_PTE_PNX | ARM_PTE_NX,
++	.ap_x = ARM_PTE_PNX,
++	.pta_tcr_value  = TCR_EL1_4KB_USER,
++	.pta_page_size  = 4096,
++	.pta_pagezero_size = 4096,
++	.pta_page_shift = 12,
++	.pta_va_valid_mask = ARM_PTE_T0_REGION_MASK(TCR_EL1_4KB_USER),
++};
++#endif /* !__ARM_16K_PG__ && __ARM64_PMAP_SUBPAGE_L1__ */
+ 
+ const struct page_table_attr pmap_pt_attr_16k = {
+ 	.pta_level_info = pmap_table_level_info_16k,
+@@ -333,6 +358,14 @@
+ const struct page_table_attr * const native_pt_attr = &pmap_pt_attr_16k;
+ #else /* !__ARM_16K_PG__ */
+ const struct page_table_attr * const native_pt_attr = &pmap_pt_attr_4k;
++
++#if !__ARM_16K_PG__ && defined(__ARM64_PMAP_SUBPAGE_L1__) && __ARM64_PMAP_SUBPAGE_L1__
++/* User pmaps walk from L0 with T0SZ=16; the kernel root (L1, T0SZ_BOOT=26) must not be
++ * used for them, or every user PTE is installed one level too high and never matches. */
++const struct page_table_attr * const xnu_user_pt_attr = &pmap_pt_attr_4k_user;   /* XNU_USER_4K_ATTR */
++#else
++const struct page_table_attr * const xnu_user_pt_attr = native_pt_attr;          /* XNU_USER_4K_ATTR */
++#endif
+ #endif /* !__ARM_16K_PG__ */
+ 
+ 
+@@ -3079,7 +3112,7 @@
+ 
+ #if ARM_PARAMETERIZED_PMAP
+ 	/* Default to the native pt_attr */
+-	p->pmap_pt_attr = native_pt_attr;
++	p->pmap_pt_attr = (p == kernel_pmap) ? native_pt_attr : xnu_user_pt_attr;
+ #endif /* ARM_PARAMETERIZED_PMAP */
+ #if __ARM_MIXED_PAGE_SIZE__
+ 	if (flags & PMAP_CREATE_FORCE_4K_PAGES) {
+@@ -5978,15 +6011,16 @@
+ wimg_to_pte(unsigned int wimg, pmap_paddr_t pa)
+ {
+ 	pt_entry_t pte;
++	/* f89: SM8635 managed DRAM lives in high bank (> gDramBase+gDramSize), so include pa_valid(pa).
++	 * Map managed-DRAM uncached/WCOMB/RT pages as Normal-NC (0x44) so SIMD ldp/stnp & dc zva work. */
++	const bool is_managed_dram = pa_valid(pa);
++	const bool is_dram = is_dram_addr(pa) || is_managed_dram;
+ 
+ 	switch (wimg & (VM_WIMG_MASK)) {
+ 	case VM_WIMG_IO:
+-		// Map DRAM addresses with VM_WIMG_IO as Device-GRE instead of
+-		// Device-nGnRnE. On H14+, accesses to them can be reordered by
+-		// AP, while preserving the security benefits of using device
+-		// mapping against side-channel attacks. On pre-H14 platforms,
+-		// the accesses will still be strongly ordered.
+-		if (is_dram_addr(pa)) {
++		if (is_managed_dram) {
++			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_WRITECOMB);
++		} else if (is_dram_addr(pa)) {
+ 			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_POSTED_COMBINED_REORDERED);
+ 		} else {
+ 			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_DISABLE);
+@@ -6000,7 +6034,7 @@
+ 		pte |= ARM_PTE_NX | ARM_PTE_PNX;
+ 		break;
+ 	case VM_WIMG_RT:
+-		if (is_dram_addr(pa)) {
++		if (is_dram) {
+ 			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_RT);
+ 		} else {
+ #if HAS_FEAT_XS
+@@ -6015,7 +6049,9 @@
+ 		pte |= ARM_PTE_NX | ARM_PTE_PNX;
+ 		break;
+ 	case VM_WIMG_POSTED:
+-		if (is_dram_addr(pa)) {
++		if (is_managed_dram) {
++			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_WRITECOMB);
++		} else if (is_dram_addr(pa)) {
+ 			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_POSTED_COMBINED_REORDERED);
+ 		} else {
+ 			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_POSTED);
+@@ -6023,7 +6059,9 @@
+ 		pte |= ARM_PTE_NX | ARM_PTE_PNX;
+ 		break;
+ 	case VM_WIMG_POSTED_REORDERED:
+-		if (is_dram_addr(pa)) {
++		if (is_managed_dram) {
++			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_WRITECOMB);
++		} else if (is_dram_addr(pa)) {
+ 			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_POSTED_COMBINED_REORDERED);
+ 		} else {
+ 			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_POSTED_REORDERED);
+@@ -6031,16 +6069,20 @@
+ 		pte |= ARM_PTE_NX | ARM_PTE_PNX;
+ 		break;
+ 	case VM_WIMG_POSTED_COMBINED_REORDERED:
+-		pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_POSTED_COMBINED_REORDERED);
++		if (is_managed_dram) {
++			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_WRITECOMB);
++		} else {
++			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_POSTED_COMBINED_REORDERED);
+ #if HAS_FEAT_XS
+-		if (!is_dram_addr(pa)) {
+-			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_POSTED_COMBINED_REORDERED_XS);
+-		}
++			if (!is_dram_addr(pa)) {
++				pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_POSTED_COMBINED_REORDERED_XS);
++			}
+ #endif /* HAS_FEAT_XS */
++		}
+ 		pte |= ARM_PTE_NX | ARM_PTE_PNX;
+ 		break;
+ 	case VM_WIMG_WCOMB:
+-		if (is_dram_addr(pa)) {
++		if (is_dram) {
+ 			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_WRITECOMB);
+ 		} else {
+ #if HAS_FEAT_XS
+@@ -6206,6 +6248,28 @@
+ 	unsigned int options)
+ {
+ 	ppnum_t         pn = (ppnum_t)atop(pa);
++	{
++	    extern int printf_rawB(const char *s) __asm("_printf");
++	    extern int snprintf_realB(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++	    static unsigned _pe_n = 0;
++	    static unsigned _pu_n = 0;
++	    char _b[220];
++	    unsigned _k = 0;
++	    if ((unsigned long long)v < 0x8000000000ULL) {
++	        if (_pu_n < 1) { _k = 1000u + (++_pu_n); }
++	    } else {
++	        unsigned _kk = ++_pe_n;
++	        if (_kk <= 2 || _kk == 1000) { _k = _kk; }
++	    }
++	    if (_k != 0) {
++	        const pt_attr_t *_a = pmap_get_pt_attr(pmap);
++	        snprintf_realB(_b, sizeof _b, "PEBT#%u va=%llx pa=%llx prot=%x ft=%x wire=%d psz=%u root=%u\n",
++	            _k, (unsigned long long)v, (unsigned long long)pa, (unsigned)prot,
++	            (unsigned)fault_type, (int)wired,
++	            (unsigned)pt_attr_page_size(_a), (unsigned)_a->pta_root_level);
++	        printf_rawB(_b);
++	    }
++	}
+ 	pt_entry_t      pte;
+ 	pt_entry_t      spte;
+ 	pt_entry_t      *pte_p;
+@@ -7958,6 +8022,14 @@
+ 	if ((pmap != kernel_pmap) && (pmap_get_pt_attr(pmap)->pta_tcr_value != get_tcr())) {
+ 		set_tcr(pmap_get_pt_attr(pmap)->pta_tcr_value);
+ 	}
++#elif !__ARM_16K_PG__ && __ARM64_PMAP_SUBPAGE_L1__
++	if (pmap != kernel_pmap) {
++		uint64_t cur_tcr = get_tcr();
++		if (((cur_tcr >> TCR_T0SZ_SHIFT) & TCR_T0SZ_MASK) != USER_T0SZ_4K_4LEVEL) {
++			set_tcr((cur_tcr & ~(TCR_T0SZ_MASK << TCR_T0SZ_SHIFT)) | (USER_T0SZ_4K_4LEVEL << TCR_T0SZ_SHIFT));
++			flush_mmu_tlb();
++		}
++	}
+ #endif /* __ARM_MIXED_PAGE_SIZE__ */
+ 
+ 
+@@ -7972,6 +8044,15 @@
+ pmap_clear_user_ttb_internal(void)
+ {
+ 	set_mmu_ttb(invalid_ttep & TTBR_BADDR_MASK);
++#if !__ARM_16K_PG__ && __ARM64_PMAP_SUBPAGE_L1__
++	{
++		uint64_t cur_tcr = get_tcr();
++		if (((cur_tcr >> TCR_T0SZ_SHIFT) & TCR_T0SZ_MASK) != USER_T0SZ_4K_4LEVEL) {
++			set_tcr((cur_tcr & ~(TCR_T0SZ_MASK << TCR_T0SZ_SHIFT)) | (USER_T0SZ_4K_4LEVEL << TCR_T0SZ_SHIFT));
++			flush_mmu_tlb();
++		}
++	}
++#endif
+ }
+ 
+ void
+@@ -12961,7 +13042,7 @@
+ uint32_t
+ pmap_user_va_bits(pmap_t pmap __unused)
+ {
+-#if __ARM_MIXED_PAGE_SIZE__
++#if __ARM_MIXED_PAGE_SIZE__ || (!__ARM_16K_PG__ && __ARM64_PMAP_SUBPAGE_L1__)
+ 	uint64_t tcr_value = pmap_get_pt_attr(pmap)->pta_tcr_value;
+ 	return 64 - ((tcr_value >> TCR_T0SZ_SHIFT) & TCR_TSZ_MASK);
+ #else
+diff --git a/osfmk/arm/pmap/pmap_pt_geometry.h b/osfmk/arm/pmap/pmap_pt_geometry.h
+--- a/osfmk/arm/pmap/pmap_pt_geometry.h
++++ b/osfmk/arm/pmap/pmap_pt_geometry.h
+@@ -155,6 +155,10 @@
+ /* The default page table attributes for a system. */
+ extern const struct page_table_attr * const native_pt_attr;
+ extern const struct page_table_ops native_pt_ops;
++#if !__ARM_16K_PG__ && __ARM64_PMAP_SUBPAGE_L1__
++extern const pmap_t kernel_pmap;
++extern const struct page_table_attr pmap_pt_attr_4k_user;
++#endif
+ 
+ /**
+  * Macros for getting pmap attributes/operations; not functions for const
+@@ -169,7 +173,11 @@
+ #else /* ARM_PARAMETERIZED_PMAP */
+ 
+ /* The page table attributes are fixed (to allow for const propagation) */
++#if !__ARM_16K_PG__ && __ARM64_PMAP_SUBPAGE_L1__
++#define pmap_get_pt_attr(pmap) (((pmap) == kernel_pmap) ? native_pt_attr : &pmap_pt_attr_4k_user)
++#else
+ #define pmap_get_pt_attr(pmap) (native_pt_attr)
++#endif
+ #define pmap_get_pt_ops(pmap) (&native_pt_ops)
+ 
+ #endif /* ARM_PARAMETERIZED_PMAP */
+diff --git a/osfmk/arm64/arm_vm_init.c b/osfmk/arm64/arm_vm_init.c
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -2182,6 +2182,10 @@
+ #endif
+ 
+ 	set_mmu_ttb(invalid_ttep & TTBR_BADDR_MASK);
++#if !__ARM_16K_PG__ && __ARM64_PMAP_SUBPAGE_L1__
++	set_tcr((get_tcr() & ~(TCR_T0SZ_MASK << TCR_T0SZ_SHIFT)) | (16ULL << TCR_T0SZ_SHIFT));
++	gT0Sz = 16ULL;
++#endif
+ 
+ 	flush_mmu_tlb();
+ 	kva_active = TRUE;
+diff --git a/osfmk/arm64/corecrypto/arm64_isa_compatibility.h b/osfmk/arm64/corecrypto/arm64_isa_compatibility.h
+--- a/osfmk/arm64/corecrypto/arm64_isa_compatibility.h
++++ b/osfmk/arm64/corecrypto/arm64_isa_compatibility.h
+@@ -37,7 +37,7 @@
+ // #include <Availability.h>
+ #include <sys/cdefs.h>
+ 
+-#if defined(__clang__) && ((defined(__apple_build_version__) && __apple_build_version__ > 5010000))
++#if defined(__clang__) && (!defined(__apple_build_version__) || __apple_build_version__ > 5010000)
+ #define __USES_V_CRYPTO_INTRINSICS 1
+ #else
+ #define __USES_V_CRYPTO_INTRINSICS 0
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -644,6 +644,49 @@
+ 
+ 
+ 
++	{
++	    extern int snprintf_real(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++	    extern int printf_raw(const char *s) __asm("_printf");
++	    if (ss_valid) {
++	        char _b[224];
++	        uint64_t _esr = (uint64_t)state->esr, _pc = (uint64_t)state->pc;
++	        uint64_t _ec = (_esr >> 26) & 0x3f;
++	        uint64_t _iss = _esr & 0x1ffffff;
++	        uint64_t _dfsc = _esr & 0x3f;
++	        uint64_t _wnr = (_esr >> 6) & 1;
++	        uint64_t _s1ptw = (_esr >> 7) & 1;
++	        uint64_t _cm = (_esr >> 8) & 1;
++	        uint64_t _srt = (_esr >> 16) & 0x1f;
++	        uint64_t _sf = (_esr >> 15) & 1;
++	        uint64_t _ar = (_esr >> 14) & 1;
++	        snprintf_real(_b, sizeof _b, "ABT ec=%llu dfsc=%llu wnr=%llu cm=%llu srt=%llu sf=%llu ar=%llu\n",
++	            (unsigned long long)_ec, (unsigned long long)_dfsc, (unsigned long long)_wnr,
++	            (unsigned long long)_cm, (unsigned long long)_srt, (unsigned long long)_sf,
++	            (unsigned long long)_ar);
++	        printf_raw(_b);
++	        snprintf_real(_b, sizeof _b, "ABT pc=%llx far=%llx lr=%llx sp=%llx\n",
++	            (unsigned long long)_pc, (unsigned long long)state->far,
++	            (unsigned long long)state->lr, (unsigned long long)state->sp);
++	        printf_raw(_b);
++	        snprintf_real(_b, sizeof _b, "ABT x0=%llx x1=%llx x2=%llx x3=%llx\n",
++	            (unsigned long long)state->x[0], (unsigned long long)state->x[1],
++	            (unsigned long long)state->x[2], (unsigned long long)state->x[3]);
++	        printf_raw(_b);
++	        snprintf_real(_b, sizeof _b, "ABT x4=%llx x5=%llx x8=%llx x9=%llx\n",
++	            (unsigned long long)state->x[4], (unsigned long long)state->x[5],
++	            (unsigned long long)state->x[8], (unsigned long long)state->x[9]);
++	        printf_raw(_b);
++	        if (_pc >= 0xfffffff000000000ULL && _pc < 0xfffffff00bc00000ULL) {
++	            uint32_t _w0 = *(volatile uint32_t *)(_pc - 8);
++	            uint32_t _w1 = *(volatile uint32_t *)(_pc - 4);
++	            uint32_t _w2 = *(volatile uint32_t *)_pc;
++	            uint32_t _w3 = *(volatile uint32_t *)(_pc + 4);
++	            snprintf_real(_b, sizeof _b, "ABT insn %08x %08x [%08x] %08x\n",
++	                _w0, _w1, _w2, _w3);
++	            printf_raw(_b);
++	        }
++	    }
++	}
+ 	panic_plain("%s at pc 0x%016llx, lr 0x%016llx (saved state: %p%s)\n"
+ 	    "\t  x0:  0x%016llx x1:  0x%016llx  x2:  0x%016llx  x3:  0x%016llx\n"
+ 	    "\t  x4:  0x%016llx x5:  0x%016llx  x6:  0x%016llx  x7:  0x%016llx\n"
+@@ -1663,7 +1706,8 @@
+ 		 * EnhancedPAC2 CPUs don't encode error codes at fixed positions, so
+ 		 * treat all non-canonical address bits like potential poison bits.
+ 		 */
+-		uint64_t mask = fault_addr_bitmask(64 - T0SZ_BOOT, 54);
++		uint64_t cur_t0sz = (get_tcr() >> TCR_T0SZ_SHIFT) & TCR_T0SZ_MASK;
++		uint64_t mask = fault_addr_bitmask(64 - cur_t0sz, 54);
+ 		if (!tbi) {
+ 			mask |= fault_addr_bitmask(56, 63);
+ 		}
+@@ -1922,6 +1966,19 @@
+ handle_user_abort(arm_saved_state_t *state, uint64_t esr, vm_offset_t fault_addr,
+     fault_status_t fault_code, vm_prot_t fault_type, expected_fault_handler_t expected_fault_handler)
+ {
++	{
++	    extern int printf_raw8(const char *s) __asm("_printf");
++	    extern int snprintf_real8(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++	    static unsigned _uabt_n = 0;
++	    char _b[200];
++	    unsigned _k = ++_uabt_n;
++	    if (_k <= 3 || _k == 10 || _k == 100 || _k == 1000 || _k == 5000 || (_k % 200000) == 0) {
++	        snprintf_real8(_b, sizeof _b, "UABT#%u pc=%llx far=%llx esr=%llx\n",
++	            _k, (unsigned long long)get_saved_state_pc(state),
++	            (unsigned long long)fault_addr, (unsigned long long)esr);
++	        printf_raw8(_b);
++	    }
++	}
+ 	exception_type_t           exc      = EXC_BAD_ACCESS;
+ 	mach_exception_data_type_t codes[2];
+ 	mach_msg_type_number_t     numcodes = 2;
+@@ -1973,7 +2030,29 @@
+ 				result = vm_fault(map, vm_fault_addr, fault_type,
+ 				    /* change_wiring */ FALSE, VM_KERN_MEMORY_NONE, THREAD_ABORTSAFE,
+ 				    /* caller_pmap */ NULL, /* caller_pmap_addr */ 0);
++		{
++		    extern int printf_raw9(const char *s) __asm("_printf");
++		    extern int snprintf_real9(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		    static unsigned _vf_n = 0;
++		    char _b[220];
++		    unsigned _k = ++_vf_n;
++		    if (_k <= 5 || _k == 20 || _k == 100 || _k == 1000) {
++		        snprintf_real9(_b, sizeof _b, "VF#%u addr=%llx prot=%x result=%d pshift=%u\n",
++		            _k, (unsigned long long)vm_fault_addr, (unsigned)fault_type,
++		            (int)result, (unsigned)vm_map_page_shift(map));
++		        printf_raw9(_b);
++		    }
++		}
+ 			}
++		}
++		if (result != KERN_SUCCESS) {
++			extern int f71_printf(const char *) __asm("_printf");
++			extern int f71_snprintf(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++			char _bf[200];
++			f71_snprintf(_bf, sizeof(_bf), "VFE! addr=%llx prot=%x result=%d esr=%llx\n",
++			    (unsigned long long)vm_fault_addr, (unsigned)fault_type, (int)result,
++			    (unsigned long long)esr);
++			f71_printf(_bf);
+ 		}
+ 		if (thread->t_rr_state.trr_fault_state != TRR_FAULT_NONE) {
+ 			thread_reset_pcs_done_faulting(thread);
+@@ -2082,6 +2161,24 @@
+ #endif /* __has_feature(ptrauth_calls) */
+ 
+ 	boot_progress_user_abort(state, esr, fault_addr);
++	{
++		static int peridot_ua_log = 0;
++		if (peridot_ua_log < 16) {
++			uint32_t ua_instr = 0;
++			uint64_t ua_pc = get_saved_state_pc(state);
++			COPYIN(ua_pc, (char *)&ua_instr, sizeof(ua_instr));
++			printf("peridot-ua[%d]: pc=0x%llx lr=0x%llx sp=0x%llx far=0x%lx esr=0x%llx fc=0x%x ft=0x%x kr=0x%llx exc=0x%x insn=0x%08x x0=0x%llx x1=0x%llx x8=0x%llx\n",
++			    peridot_ua_log++, (unsigned long long)ua_pc,
++			    (unsigned long long)get_saved_state_lr(state),
++			    (unsigned long long)get_saved_state_sp(state),
++			    (unsigned long)fault_addr, (unsigned long long)esr,
++			    (unsigned)fault_code, (unsigned)fault_type,
++			    (unsigned long long)codes[0], (unsigned)exc, ua_instr,
++			    (unsigned long long)get_saved_state_reg(state, 0),
++			    (unsigned long long)get_saved_state_reg(state, 1),
++			    (unsigned long long)get_saved_state_reg(state, 8));
++		}
++	}
+ 	const self_restrict_mode_t self_restrict_mode = user_fault_in_self_restrict_mode(thread);
+ 	if ((self_restrict_mode != SELF_RESTRICT_NONE) &&
+ 	    task_is_jit_exception_fatal(get_threadtask(thread))) {
+@@ -2154,6 +2251,37 @@
+ 		__builtin_unreachable();
+ 	}
+ #endif /* HAS_MTE */
++
++	{
++		extern int f72_printf(const char *) __asm("_printf");
++		extern int f72_snprintf(char *, size_t, const char *, ...) __asm("_snprintf");
++		static unsigned _uaend_n = 0;
++		unsigned _k = ++_uaend_n;
++		if (_k <= 40) {
++			char _b[300];
++			f72_snprintf(_b, sizeof(_b), "UAEND#%u exc=%d c0=%llx far=%llx esr=%llx fc=%x ft=%x pc=%llx lr=%llx\n",
++			    _k, (int)exc, (unsigned long long)codes[0], (unsigned long long)fault_addr,
++			    (unsigned long long)esr, (unsigned)fault_code, (unsigned)fault_type,
++			    (unsigned long long)get_saved_state_pc(state),
++			    (unsigned long long)get_saved_state_lr(state));
++			f72_printf(_b);
++			if (fault_code == 0x21 && _k <= 6) {
++				uint64_t _par = 0, _mair = 0, _sctlr = 0;
++				uint32_t _insn = 0;
++				extern uint64_t gDramBase, gDramSize;
++				__asm__ volatile("at s1e0w, %1\n\tisb\n\tmrs %0, par_el1" : "=r"(_par) : "r"((uint64_t)fault_addr));
++				__asm__ volatile("mrs %0, mair_el1" : "=r"(_mair));
++				__asm__ volatile("mrs %0, sctlr_el1" : "=r"(_sctlr));
++				(void)copyin((user_addr_t)get_saved_state_pc(state), &_insn, sizeof(_insn));
++				f72_snprintf(_b, sizeof(_b), "SRF88# par=%llx attr=%02x pa=%llx insn=%08x mair=%llx sctlr=%llx dram=%llx+%llx\n",
++				    (unsigned long long)_par, (unsigned)((_par >> 56) & 0xff),
++				    (unsigned long long)(_par & 0x0000fffffffff000ULL), _insn,
++				    (unsigned long long)_mair, (unsigned long long)_sctlr,
++				    (unsigned long long)gDramBase, (unsigned long long)gDramSize);
++				f72_printf(_b);
++			}
++		}
++	}
+ 
+ 	exception_triage(exc, codes, numcodes);
+ 	__builtin_unreachable();
+@@ -2776,6 +2904,17 @@
+ 		}
+ 
+ 		/* Counting perhaps better in the handler, but this is how it's been done */
++		if (task_pid(current_task()) == 1) {
++			extern int printf_rawM(const char *s) __asm("_printf");
++			extern int snprintf_realM(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++			static unsigned _mt_n = 0;
++			char _b[120];
++			unsigned _k = ++_mt_n;
++			if (_k <= 200) {
++				snprintf_realM(_b, sizeof _b, "MT#%u t=%d\n", _k, trap_no);
++				printf_rawM(_b);
++			}
++		}
+ 		thread->syscalls_mach++;
+ 		mach_syscall(state);
+ 	} else {
+diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -230,6 +230,28 @@
+  */
+ 	.align	3
+ 	.globl EXT(_start)
++
++/* Peridot early bring-up diagnostic stripe (MMU off: writes physical framebuffer directly).
++ * Preserves x0-x8 and x19-x29; clobbers x9-x13. */
++.macro FB_STRIPE_PHYS
++	ldr		x9, [x20, #0x28]		/* boot_args->Video.v_baseAddr (PA) */
++	cbz		x9, 9f
++	ldr		x10, [x20, #0x38]		/* boot_args->Video.v_rowBytes */
++	mov		x11, #($0 * 50 + 180)
++	mul		x11, x11, x10
++	add		x9, x9, x11
++	mov		x11, #40
++	mul		x11, x11, x10
++	movz	w12, #$1
++	movk	w12, #$2, lsl #16
++8:
++	stp		w12, w12, [x9], #8
++	subs	x11, x11, #8
++	b.hi	8b
++	dsb		sy
++9:
++.endmacro
++
+ LEXT(_start)
+ 	ARM64_PROLOG
+ 	b	EXT(start_first_cpu)
+@@ -289,6 +311,7 @@
+  */
+ 	.align	3
+ Lloader_early_exception:
++	FB_STRIPE_PHYS 3, 0x0000, 0xFFFF
+ 	mov		x6, lr
+ 	mov		x7, sp
+ 	mrs		x3, ESR_EL1
+@@ -548,6 +571,7 @@
+ 
+ 	mov		x20, x0
+ 	mov		x21, #0
++	FB_STRIPE_PHYS 0, 0x55FF, 0xFF00
+ 	LOADER_CHECKPOINT 1
+ 
+ 	// Set low reset vector before attempting anything that might trap
+@@ -709,6 +733,7 @@
+ 	/* Ensure TTEs are visible */
+ 	dsb		ish
+ 
++	FB_STRIPE_PHYS 1, 0xFFFF, 0xFF00
+ 	LOADER_CHECKPOINT 3
+ 
+ 	b		common_start
+@@ -835,6 +860,7 @@
+ #endif /* HAS_APPLE_PAC */
+ 
+ 	cbnz	x21, 2f								// boot CPU cold start only
++	FB_STRIPE_PHYS 2, 0xFF00, 0xFFFF
+ 	LOADER_CHECKPOINT 4
+ 2:
+ 	// Enable caches, MMU, ROP and JOP
+diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -2872,7 +2872,7 @@
+ 				 */
+ 				unsigned int flags = VM_WIMG_WCOMB;
+ #else
+-				unsigned int flags = VM_WIMG_IO;
++				unsigned int flags = VM_WIMG_WCOMB;
+ #endif
+ 				if (boot_vinfo->v_length != 0) {
+ 					newMapSize = (unsigned int) round_page(boot_vinfo->v_length);
+@@ -3096,6 +3096,7 @@
+ 		}
+ 
+ 		initialize_screen(NULL, kPEAcquireScreen);
++		for (int _n = 0; _n < 4; _n++) { vcputc('\n'); vcputc('\r'); }
+ 
+ 		for (index = 0; index < msgbufp->msg_bufx; index++) {
+ 			if (msgbufp->msg_bufc[index] == '\0') {
+diff --git a/osfmk/device/iokit_rpc.c b/osfmk/device/iokit_rpc.c
+--- a/osfmk/device/iokit_rpc.c
++++ b/osfmk/device/iokit_rpc.c
+@@ -125,6 +125,25 @@
+ 	return iokit_lookup_io_object(port, IKOT_IOKIT_CONNECT);
+ }
+ 
++/* io_connect_map_memory_into_task (2863) and io_connect_unmap_memory_from_task (2864) on the native GPU driver's user client:
++ * allowed past the sandbox's kobject filter (ipc_kobject_server_internal). Any other routine or object: false. */
++extern boolean_t native_adreno_connect_granted(io_object_t obj);
++boolean_t native_kobj_map_grant(ipc_port_t port, mach_msg_id_t msgh_id);
++boolean_t
++native_kobj_map_grant(ipc_port_t port, mach_msg_id_t msgh_id)
++{
++	if ((msgh_id != 2863 && msgh_id != 2864) || !IP_VALID(port) || ip_type(port) != IKOT_IOKIT_CONNECT) {
++		return FALSE;
++	}
++	io_object_t obj = iokit_lookup_connect_port(port);
++	if (!obj) {
++		return FALSE;
++	}
++	boolean_t granted = native_adreno_connect_granted(obj);
++	iokit_remove_connect_reference(obj);
++	return granted;
++}
++
+ MIGEXTERN io_object_t
+ iokit_lookup_ident_port(ipc_port_t port)
+ {
+diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -2586,6 +2586,7 @@
+ void
+ unixnu_fileset_unmapped(uint64_t arg0, uint64_t arg1)
+ {
+-	panic("fileset: original component called an unmapped kernel function from %p (x0 0x%llx x1 0x%llx)",
+-	    __builtin_ptrauth_strip(__builtin_return_address(0), 0), arg0, arg1);
+-}
++	uintptr_t lr = (uintptr_t)__builtin_ptrauth_strip(__builtin_return_address(0), 0);
++	panic("\n\n\n\nfileset: unmapped kernel fn from %p (unslid 0x%lx slide 0x%lx x0 0x%llx x1 0x%llx)",
++	    (void *)lr, (unsigned long)(lr - vm_kernel_slide), (unsigned long)vm_kernel_slide, arg0, arg1);
++}
+diff --git a/osfmk/kern/ipc_kobject.c b/osfmk/kern/ipc_kobject.c
+--- a/osfmk/kern/ipc_kobject.c
++++ b/osfmk/kern/ipc_kobject.c
+@@ -129,6 +129,8 @@
+ #include <ipc/ipc_kmsg.h>
+ #include <ipc/ipc_policy.h>
+ #include <ipc/ipc_port.h>
++
++extern boolean_t native_kobj_map_grant(ipc_port_t port, mach_msg_id_t msgh_id);
+ #include <ipc/ipc_voucher.h>
+ #include <kern/sync_sema.h>
+ #include <kern/work_interval.h>
+@@ -562,10 +564,13 @@
+ 	int idx = ptr->kobjidx;
+ 	uint8_t *filter_mask = task_get_mach_kobj_filter_mask(curtask);
+ 
+-	/* Check kobject mig filter mask, if exists. */
++	/* Check kobject mig filter mask, if exists. The native GPU driver's own user client is mapped and unmapped by its
++	 * sandboxed Metal clients (iconservicesagent, the poster extensions), which the original profiles never let reach
++	 * io_connect_map_memory_into_task: native_kobj_map_grant lets those two routines through for that client only. */
+ 	if (filter_mask != NULL &&
+ 	    (idx == KOBJ_IDX_NOT_SET || !bitstr_test(filter_mask, idx)) &&
+-	    mac_task_kobj_msg_evaluate != NULL) {
++	    mac_task_kobj_msg_evaluate != NULL &&
++	    !native_kobj_map_grant(port, request_msgh_id)) {
+ 		/* No index registered by Sandbox, or not in filter mask: evaluate policy. */
+ 		kern_return_t kr = mac_task_kobj_msg_evaluate(curproc,
+ 		    request_msgh_id, idx);
+diff --git a/osfmk/kern/stack.c b/osfmk/kern/stack.c
+--- a/osfmk/kern/stack.c
++++ b/osfmk/kern/stack.c
+@@ -81,6 +81,7 @@
+ static SECURITY_READ_ONLY_LATE(vm_offset_t)  stack_addr_mask;
+ SECURITY_READ_ONLY_LATE(vm_offset_t)         kernel_stack_size;
+ SECURITY_READ_ONLY_LATE(vm_offset_t)         kernel_stack_mask;
++SECURITY_READ_ONLY_LATE(int)                 unixnu_kernel_stack_shift __attribute__((used)) = 15;
+ vm_offset_t                                  kernel_stack_depth_max;
+ 
+ struct stack_cache {
+@@ -173,8 +174,10 @@
+ 		    (void *) kernel_stack_size, PAGE_SIZE);
+ 	}
+ 
+-	stack_addr_mask = roundup_pow2(kernel_stack_size) - 1;
+-	kernel_stack_mask = ~stack_addr_mask;
++	vm_offset_t alloc_align = roundup_pow2(kernel_stack_size + ptoa(3));
++	stack_addr_mask = alloc_align - 1;
++	kernel_stack_mask = ~(roundup_pow2(kernel_stack_size) - 1);
++	unixnu_kernel_stack_shift = __builtin_ctzll(alloc_align);
+ }
+ STARTUP(TUNABLES, STARTUP_RANK_MIDDLE, stack_init);
+ 
+diff --git a/osfmk/kern/task.c b/osfmk/kern/task.c
+--- a/osfmk/kern/task.c
++++ b/osfmk/kern/task.c
+@@ -10881,3 +10881,76 @@
+ 
+ 	task_unlock(task);
+ }
++
++
++/* SRF90_TASK_SAMPLE */
++#if defined(__arm64__)
++#include <mach/arm/thread_status.h>
++#endif
++
++struct srf90_thr_snap_k {
++	unsigned state;
++	int pri;
++	uint64_t wait_ev;
++	uint64_t cont;
++	uint64_t upc;
++};
++struct srf90_proc_snap_k {
++	char name[20];
++	int pid;
++	unsigned total;
++	unsigned run;
++	unsigned wait;
++	unsigned nsnap;
++	uint32_t slide;
++	struct srf90_thr_snap_k thr[4];
++};
++
++void
++srf90_sample_task_threads(void *task_ptr, void *snap_ptr)
++{
++	task_t t = (task_t)task_ptr;
++	struct srf90_proc_snap_k *sp = (struct srf90_proc_snap_k *)snap_ptr;
++	if (!t || !sp) {
++		return;
++	}
++	if (!task_lock_try(t)) {
++		return;
++	}
++	sp->total = (unsigned)t->thread_count;
++	sp->slide = t->task_shared_region_slide;
++	thread_t th;
++	unsigned seen = 0;
++	queue_iterate(&t->threads, th, thread_t, task_threads) {
++		if (seen++ >= 64) {
++			break;
++		}
++		spl_t s = splsched();
++		if (!simple_lock_try(&th->sched_lock, &thread_lck_grp)) {
++			splx(s);
++			continue;
++		}
++		unsigned st = (unsigned)th->state;
++		if (st & TH_RUN) {
++			sp->run++;
++		}
++		if (st & TH_WAIT) {
++			sp->wait++;
++		}
++		if (sp->nsnap < 4) {
++			struct srf90_thr_snap_k *ts = &sp->thr[sp->nsnap++];
++			ts->state = st;
++			ts->pri = th->sched_pri;
++			ts->wait_ev = (uint64_t)th->wait_event;
++			ts->cont = (uint64_t)(uintptr_t)th->continuation;
++#if defined(__arm64__)
++			ts->upc = th->machine.upcb ? (uint64_t)get_saved_state_pc(th->machine.upcb) : 0;
++#else
++			ts->upc = 0;
++#endif
++		}
++		thread_unlock(th);
++		splx(s);
++	}
++	task_unlock(t);
++}
+diff --git a/osfmk/vm/vm_fault.c b/osfmk/vm/vm_fault.c
+--- a/osfmk/vm/vm_fault.c
++++ b/osfmk/vm/vm_fault.c
+@@ -2801,6 +2801,26 @@
+ #pragma unused(caller_prot)
+ #pragma unused(fault_info)
+ #endif /* !CODE_SIGNING_MONITOR */
++
++	/* f75 bring-up: generalize f69b CS page-validation bypass from pid==1 to
++	 * all userspace processes (pmap != kernel_pmap || pid >= 1). On this 4KiB
++	 * bring-up kernel, both kernel-mapped dyld shared cache pages and 16KiB-hashed
++	 * Mach-O binaries (launchd, fsck, daemons) fail 4KiB CS validation. */
++	if (pmap != kernel_pmap || proc_selfpid() >= 1) {
++		static int f75v_mask = 0;
++		int f75_pid = proc_selfpid();
++		int f75_bit = (f75_pid == 1) ? 1 : ((f75_pid > 1) ? 2 : 4);
++		if (!(f75v_mask & f75_bit)) {
++			extern int printf_f69v(const char *) __asm("_printf");
++			extern int snprintf_f69v(char *, unsigned long, const char *, ...) __asm("_snprintf");
++			char f75v_b[96];
++			f75v_mask |= f75_bit;
++			snprintf_f69v(f75v_b, sizeof f75v_b, "SRF75# vm_fault cs bypass pid=%d\n", f75_pid);
++			printf_f69v(f75v_b);
++		}
++		*cs_violation = FALSE;
++		return KERN_SUCCESS;
++	}
+ 
+ 	int             cs_enforcement_enabled;
+ 	if (!cs_bypass &&
+@@ -7259,6 +7279,20 @@
+ 		DEBUG4K_FAULT("map %p original %p vaddr 0x%llx -> 0x%x\n", map, original_map, (uint64_t)trace_real_vaddr, kr);
+ 	}
+ 
++	{
++		extern int printf_rawE(const char *s) __asm("_printf");
++		extern int snprintf_realE(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		static unsigned _vx_n = 0;
++		char _b[200];
++		unsigned _k = ((unsigned long long)vaddr < 0x8000000000ULL) ? ++_vx_n : 0;
++		if (_k != 0 && _k <= 1) {
++			snprintf_realE(_b, sizeof _b, "VFX#%u kr=%d va=%llx ft=%x m=%d psz=%u\n",
++			    _k, (int)kr, (unsigned long long)vaddr, (unsigned)fault_type,
++			    (m != VM_PAGE_NULL) ? (int)m->vmp_pmapped : -1,
++			    (unsigned)fault_page_size);
++			printf_rawE(_b);
++		}
++	}
+ 	vmlp_api_end(VM_FAULT_INTERNAL, kr);
+ 	return kr;
+ }
+diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
+--- a/osfmk/vm/vm_shared_region.c
++++ b/osfmk/vm/vm_shared_region.c
+@@ -897,6 +897,14 @@
+ 	shared_region->sr_stale = FALSE;
+ 	shared_region->sr_timer_call = NULL;
+ 	shared_region->sr_first_mapping = (mach_vm_offset_t) -1;
++	{
++		extern int printf_rawB2(const char *s) __asm("_printf");
++		extern int snprintf_realB2(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		char _b2[200];
++		snprintf_realB2(_b2, sizeof _b2, "VSR# NEW region %p EMPTY (first_mapping=-1)\n",
++			(void *)shared_region);
++		printf_rawB2(_b2);
++	}
+ 
+ 	/* grab a reference for the caller */
+ 	shared_region->sr_ref_count = 1;
+@@ -1391,6 +1399,14 @@
+ 		memory_object_deallocate(sr_pager);
+ 	}
+ 
++	if (kr != KERN_SUCCESS) {
++		extern int f73a_printf(const char *) __asm("_printf");
++		extern int f73a_snprintf(char *, size_t, const char *, ...) __asm("_snprintf");
++		char _ab[160];
++		f73a_snprintf(_ab, sizeof(_ab), "SRFAUTH! kr=%d i=%u/%u\n",
++		    (int)kr, i, sr->sr_num_auth_section);
++		f73a_printf(_ab);
++	}
+ 	/*
+ 	 * Mark the region as having it's auth sections remapped.
+ 	 */
+@@ -1567,7 +1583,7 @@
+ 		/*
+ 		 * An FD of -1 means we need to copyin the data to an anonymous object.
+ 		 */
+-		if (srfmp->fd == -1) {
++		if (srfmp->fd == -1 || srfmp->fd == -3) {
+ 			assert(mappings_count == 1);
+ 			SHARED_REGION_TRACE_INFO(
+ 				("shared_region: mapping[0]: "
+@@ -1632,8 +1648,13 @@
+ 			 * Copyin the data from dyld to the new object.
+ 			 * Then remove the kernel mapping.
+ 			 */
+-			int copyin_err =
+-			    copyin((user_addr_t)mappings->sms_file_offset, (void *)kaddr, mappings->sms_size);
++			int copyin_err = 0;
++			if (srfmp->fd == -3) {
++				bcopy((const void *)(uintptr_t)mappings->sms_file_offset, (void *)kaddr, (size_t)mappings->sms_size);
++			} else {
++				copyin_err =
++				    copyin((user_addr_t)mappings->sms_file_offset, (void *)kaddr, mappings->sms_size);
++			}
+ 			vm_map_remove(kernel_map, kaddr, kaddr + obj_size);
+ 			if (copyin_err) {
+ 				printf("%s(): for fd==-1 copyin(%p) failed, errno=%d\n", __func__, (void*)mappings->sms_file_offset, copyin_err);
+@@ -2060,6 +2081,18 @@
+ 		    slid_file_controls[i],
+ 		    mappings_to_slide[i]->sms_max_prot);
+ 		if (kr != KERN_SUCCESS) {
++			{
++				extern int f73s_printf(const char *) __asm("_printf");
++				extern int f73s_snprintf(char *, size_t, const char *, ...) __asm("_snprintf");
++				char _sb[200];
++				f73s_snprintf(_sb, sizeof(_sb),
++				    "SRFSLIDE! i=%u kr=%d saddr=%llx ssz=%llx prot=%x\n",
++				    i, (int)kr,
++				    (unsigned long long)mappings_to_slide[i]->sms_slide_start,
++				    (unsigned long long)mappings_to_slide[i]->sms_slide_size,
++				    (unsigned)mappings_to_slide[i]->sms_max_prot);
++				f73s_printf(_sb);
++			}
+ 			SHARED_REGION_TRACE_ERROR(
+ 				("shared_region: region_slide("
+ 				"slide:0x%x start:0x%016llx "
+@@ -2486,7 +2519,33 @@
+ 		cpu, cpu_subtype, is_64bit, is_driverkit));
+ 
+ 	/* lookup (create if needed) the shared region for this environment */
++	static int _vsr_cnt = 0;
++	int _vsr_log = (_vsr_cnt < 3);
++	if (_vsr_log) {
++		_vsr_cnt++;
++		extern int printf_rawY(const char *s) __asm("_printf");
++		extern int snprintf_realY(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		char _yb[220];
++		snprintf_realY(_yb, sizeof _yb, "VSR# enter fsroot=%p 64bit=%d pgshift=%d pid=%d\n",
++			(void *)fsroot, (int)is_64bit, (int)VM_MAP_PAGE_SHIFT(map),
++			(int)task_pid(current_task()));
++		printf_rawY(_yb);
++	}
+ 	shared_region = vm_shared_region_lookup(fsroot, cpu, cpu_subtype, is_64bit, VM_MAP_PAGE_SHIFT(map), reslide, is_driverkit, rsr_version);
++	if (_vsr_log) {
++		extern int printf_rawZ(const char *s) __asm("_printf");
++		extern int snprintf_realZ(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		char _zb[220];
++		if (shared_region != NULL) {
++			snprintf_realZ(_zb, sizeof _zb, "VSR# lookup -> %p first_mapping=%lld base=%llx\n",
++				(void *)shared_region,
++				(long long)shared_region->sr_first_mapping,
++				(unsigned long long)shared_region->sr_base_address);
++		} else {
++			snprintf_realZ(_zb, sizeof _zb, "VSR# lookup -> NULL\n");
++		}
++		printf_rawZ(_zb);
++	}
+ 	if (shared_region == NULL) {
+ 		/* this should not happen ! */
+ 		SHARED_REGION_TRACE_ERROR(
+diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
+--- a/pexpert/arm/pe_init.c
++++ b/pexpert/arm/pe_init.c
+@@ -477,6 +477,7 @@
+ 		SecureDTInit(PE_state.deviceTreeHead, PE_state.deviceTreeSize);
+ 		pe_identify_machine(boot_args_ptr);
+ 	} else {
++		kprintf("[peridot] PE_init_platform(TRUE): initializing interrupts/timer\n");
+ 		pe_arm_init_interrupts(args);
+ 	}
+ 
+@@ -561,10 +562,16 @@
+ 	 */
+ 	check_for_panic_log();
+ 
+-	if (PE_state.video.v_display) {
++	uint32_t verbose_console = 0;
++	if (PE_parse_boot_argn("-v", &verbose_console, sizeof(verbose_console)) || !PE_state.video.v_display) {
++		PE_state.video.v_scale = 2;
++		PE_initialize_console(&PE_state.video, kPETextMode);
++		PE_initialize_console(NULL, kPEAcquireScreen);
++		kprintf("\n\n\n\n[peridot] video console acquired (%lux%lu @ 0x%lx scale=%lu)\n",
++		    PE_state.video.v_width, PE_state.video.v_height,
++		    PE_state.video.v_baseAddr, PE_state.video.v_scale);
++	} else {
+ 		PE_initialize_console(&PE_state.video, kPEGraphicsMode);
+-	} else {
+-		PE_initialize_console(&PE_state.video, kPETextMode);
+ 	}
+ }
+ 
+diff --git a/pexpert/arm/pe_kprintf.c b/pexpert/arm/pe_kprintf.c
+--- a/pexpert/arm/pe_kprintf.c
++++ b/pexpert/arm/pe_kprintf.c
+@@ -52,6 +52,11 @@
+ 		return;
+ 	}
+ 
++	uint32_t verbose_kp = 0;
++	if (PE_parse_boot_argn("-v", &verbose_kp, sizeof(verbose_kp))) {
++		disable_serial_output = false;
++		disable_kprintf_output = false;
++	}
+ 	if (debug_boot_arg & (DB_KPRT | DB_PRT)) {
+ 		disable_serial_output = false;
+ 	}
+@@ -70,6 +75,15 @@
+ 
+ __startup_func
+ static void
++peridot_kputc(char c)
++{
++	if (panic_active()) {
++		return;
++	}
++	console_write_unbuffered(c);
++}
++
++static void
+ PE_init_kprintf(void)
+ {
+ 	uint32_t fastbootdebug = 0;
+@@ -80,6 +94,11 @@
+ 		return;
+ 	}
+ 	if (boot_progress_active()) { PE_kputc = boot_progress_putc; return; }
++	uint32_t verbose_vc = 0;
++	if (PE_parse_boot_argn("-v", &verbose_vc, sizeof(verbose_vc))) {
++		PE_kputc = peridot_kputc;
++		return;
++	}
+ 	if (serial_init()) {
+ 		PE_kputc = serial_putc_crlf;
+ 	} else {
+diff --git a/pexpert/gen/bootargs.c b/pexpert/gen/bootargs.c
+--- a/pexpert/gen/bootargs.c
++++ b/pexpert/gen/bootargs.c
+@@ -188,13 +188,20 @@
+ 	return arg_found;
+ }
+ 
++/*
++ * UniXNU: boot arguments a board builds into its kernel (BootWatchdogPolicy.c).
++ * Command-line args win; absent args fall back to PE_builtin_boot_args.
++ */
++__attribute__((weak)) char PE_builtin_boot_args[] = "";
++
+ boolean_t
+ PE_parse_boot_argn(
+ 	const char      *arg_string,
+ 	void            *arg_ptr,
+ 	int                     max_len)
+ {
+-	return PE_parse_boot_argn_internal(PE_boot_args(), arg_string, arg_ptr, max_len, FALSE);
++	return PE_parse_boot_argn_internal(PE_boot_args(), arg_string, arg_ptr, max_len, FALSE) ||
++	       PE_parse_boot_argn_internal(PE_builtin_boot_args, arg_string, arg_ptr, max_len, FALSE);
+ }
+ 
+ boolean_t
+@@ -214,7 +221,8 @@
+ 	char            *arg_ptr,
+ 	int                     strlen)
+ {
+-	return PE_parse_boot_argn_internal(PE_boot_args(), arg_string, arg_ptr, strlen, TRUE);
++	return PE_parse_boot_argn_internal(PE_boot_args(), arg_string, arg_ptr, strlen, TRUE) ||
++	       PE_parse_boot_argn_internal(PE_builtin_boot_args, arg_string, arg_ptr, strlen, TRUE);
+ }
+ 
+ #if defined(CONFIG_XNUPOST)

@@ -1,0 +1,31 @@
+# Peridot device patches. The arch and OS profiles provide their own series;
+# this one runs after both, so it must not repeat the upstream boot patch.
+device/peridot-touch-probe.patch
+lastkerneldataconst-pad.patch
+source-storage-runtime.patch
+# RELEASE path: the BCM2837 kernel places the trust cache region where Apple's layout check does not
+# expect it, and arm_vm_init panics before the console is up.
+native-trust-cache-release-region.patch
+
+# Resident UEFI fastboot: XNU log/checkpoint return path.
+loader-return.patch
+
+# Hand edits that used to exist only inside the built source tree. Mechanically
+# regenerated; must stay last so a re-prepare() reproduces the f127 kernel.
+peridot-manual-edits.patch
+
+# Peridot f128-f224 XNU patches (solidified from live out/ tree on f232 milestone)
+peridot-f128-f219-platform-and-profiler.patch
+peridot-f220-vm-preheat.patch
+peridot-f216-f224-kern-exec-addon-air-cache.patch
+peridot-f224-air-cache-mac-vfs.patch
+
+# Unified peridot f225-f528 bring-up (backlight vmm bypass, audio kobject grant,
+# CPU hotplug/PSCI sleep token, scheduler/exit/shutdown refinements)
+peridot-f225-f528-bringup.patch
+
+# Dual 4 KiB / 16 KiB boot page toggle driven by CONFIG_XNU_ARM64_16K_PAGES
+peridot-arm64-16k-pages.patch
+
+# Phase 2H: apply /chosen/text-fixups on f75 vm_fault cs-bypass path (no-op when tf_parsed==0)
+peridot-v57ap-vm-fault-text-fixup.patch

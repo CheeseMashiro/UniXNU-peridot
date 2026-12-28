@@ -1,0 +1,785 @@
+diff --git a/bsd/kern/hvg_sysctl.c b/bsd/kern/hvg_sysctl.c
+index fb0b67c..1bea6d9 100644
+--- a/bsd/kern/hvg_sysctl.c
++++ b/bsd/kern/hvg_sysctl.c
+@@ -30,6 +30,11 @@
+ #include <libkern/libkern.h>
+ #include <kern/hvg_hypercall.h>
+ #include <stdbool.h>
++#include <sys/proc.h>
++#include <pexpert/pexpert.h>
++
++/* PERIDOT_F242_BACKLIGHT_VMM_BYPASS telemetry: [0]=total calls, [1]=masked for backboardd */
++volatile uint32_t peridot_bl_vmm_stats[2] = { 0, 0 };
+ 
+ /* Translate hypercall error code to syscall error code */
+ static int
+@@ -147,6 +152,21 @@ sysctl_vmm_present(__unused struct sysctl_oid *oidp,
+ #endif
+ 
+ 	vmm_present = !!vmm_present;
++	__atomic_fetch_add(&peridot_bl_vmm_stats[0], 1u, __ATOMIC_RELAXED);
++	if (vmm_present) {
++		uint32_t bl_mode = 0;
++		uint32_t bl_vmm = 1;
++		(void) PE_parse_boot_argn("peridot-backlight", &bl_mode, sizeof(bl_mode));
++		(void) PE_parse_boot_argn("peridot-bl-vmm", &bl_vmm, sizeof(bl_vmm));
++		if (bl_mode != 0 && bl_vmm != 0) {
++			char pname[17] = { 0 };
++			proc_selfname(pname, sizeof(pname));
++			if (strncmp(pname, "backboardd", sizeof(pname)) == 0) {
++				vmm_present = 0;
++				__atomic_fetch_add(&peridot_bl_vmm_stats[1], 1u, __ATOMIC_RELAXED);
++			}
++		}
++	}
+ 	return SYSCTL_OUT(req, &vmm_present, sizeof(vmm_present));
+ }
+ 
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index 80f048d..2054ebe 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8766,6 +8766,9 @@ native_wallpaper_seed_options(const char *const *dst_paths, size_t dst_count, vf
+ }
+ volatile int native_wifi_xpc_stage = 0, native_wifi_xpc_status = 0;
+ volatile int native_wifi_bin_stage = 0, native_wifi_bin_status = 0;
++volatile int native_audio_hal_stage, native_audio_hal_status;
++/* PERIDOT_F300_MASK_BTAUDIO_HAL: mask BTAudioHALPlugin.driver to stop audiomxd<->launchd 121% CPU loop */
++volatile int native_bt_hal_mask_rc = 0, native_bt_hal_mask_probe = 0;
+ /* f223: Persistent cross-process AIR->IR3 shader cache on OwnerData + RO bindfs seed into NativeAdrenoMetal.bundle
+  * + kernel VFS dir stats exported for PeridotUsbSerial [g] diagnostics. */
+ volatile int native_air_cache_stage = 0, native_air_cache_status = 0;
+@@ -9015,6 +9018,17 @@ native_gpu_addon_prepare(proc_t p, user_addr_t scratch)
+ 	    wifi_bin_point, sizeof(wifi_bin_point), "/usr/libexec/launchd_cache_loader",
+ 	    "/usr/libexec/unixnu-wpa_supplicant", &native_wifi_bin_stage, &native_wifi_bin_status);
+ 	printf("wifi: service executable mount stage %d status %d\n", native_wifi_bin_stage, native_wifi_bin_status);
++	/* PERIDOT_F261_AUDIO_HAL: MNT_UNION mount PeridotAudio.driver onto /System/Library/Audio/Plug-Ins/HAL
++	 * so all 10 genuine Apple-sealed HAL drivers (BTAudioHALPlugin, AirPlayHalogen, AppleTimeSyncAudioClock,
++	 * BasebandVoice, etc.) stay visible underneath without audiomxd/airplayd crash-looping (matching f258 & evb10). */
++	static const char audio_hal_source[] = "/private/var/ngpu/audio";
++	static const char audio_hal_point[] = "/System/Library/Audio/Plug-Ins/HAL";
++	native_gpu_addon_mount(p, scratch, 0x600, audio_hal_source, sizeof(audio_hal_source),
++	    audio_hal_point, sizeof(audio_hal_point),
++	    "/System/Library/Audio/Plug-Ins/HAL/BTAudioHALPlugin.driver/Info.plist",
++	    "/System/Library/Audio/Plug-Ins/HAL/PeridotAudio.driver/Info.plist",
++	    &native_audio_hal_stage, &native_audio_hal_status);
++	printf("native-audio-hal: union mount stage %d status %d\n", native_audio_hal_stage, native_audio_hal_status);
+ 	if (native_cryptex_os_stage < 4) {
+ 		native_cryptex_os_view(p, scratch);
+ 	}
+@@ -9029,6 +9043,30 @@ native_gpu_addon_prepare(proc_t p, user_addr_t scratch)
+ 			    "/System/Library/ExtensionKit/Extensions/MercuryPosterExtension.appex", 0);
+ 			m2 = native_cryptex_os_bind(p, scratch, "/private/var/ngpu/empty",
+ 			    "/private/preboot/Cryptexes/OS/System/Library/ExtensionKit/Extensions/MercuryPosterExtension.appex", 0);
++			/* PERIDOT_F300_MASK_BTAUDIO_HAL: BTAudioHALPlugin.driver spin-loops on XPC lookup of
++			 * disabled com.apple.bluetoothd in Release iOS (os_variant_has_internal_content==0 skips
++			 * exit), burning launchd[1]=80.6% + audiomxd=40.4% CPU nonstop. Mask only this single
++			 * plugin dir with /private/var/ngpu/empty unless boot-arg peridot-bt-hal=1 is set. */
++			{
++				uint32_t keep_bt_hal = 0;
++				PE_parse_boot_argn("peridot-bt-hal", &keep_bt_hal, sizeof(keep_bt_hal));
++				if (!keep_bt_hal) {
++					native_bt_hal_mask_rc = native_cryptex_os_bind(p, scratch, "/private/var/ngpu/empty",
++					    "/System/Library/Audio/Plug-Ins/HAL/BTAudioHALPlugin.driver", 0);
++					vnode_t bt_probe = NULLVP;
++					native_bt_hal_mask_probe = vnode_lookup(
++					    "/System/Library/Audio/Plug-Ins/HAL/BTAudioHALPlugin.driver/Info.plist",
++					    0, &bt_probe, wctx);
++					if (!native_bt_hal_mask_probe && bt_probe) {
++						vnode_put(bt_probe);
++					}
++					printf("native-audio-hal: mask BTAudioHALPlugin.driver rc=%d probe=%d\n",
++					    native_bt_hal_mask_rc, native_bt_hal_mask_probe);
++				} else {
++					native_bt_hal_mask_rc = -2;
++					native_bt_hal_mask_probe = -2;
++				}
++			}
+ 		}
+ 		{
+ 			vnode_t mp_probe = NULLVP;
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+index 001853b..92555d6 100644
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1842,6 +1842,11 @@ static TUNABLE(bool, panic_on_crash_disabled, "panic_on_crash_disabled", false);
+ static bool
+ proc_should_trigger_panic(proc_t p, int rv)
+ {
++	extern int get_system_inshutdown(void);
++	if (get_system_inshutdown() != 0) {
++		/* PERIDOT_F343_CLEAN_SHUTDOWN: never hijack an active shutdown into a panic reboot */
++		return false;
++	}
+ 	if (p == initproc) {
+ 		/* Always panic for launchd */
+ 		return true;
+@@ -2260,7 +2265,7 @@ static struct {
+ 	int pid;
+ 	char comm[24];
+ 	task_t task;
+-} peridot_bt_targets[12];
++} peridot_bt_targets[16];
+ 
+ static struct peridot_bt_thr_u peridot_bt_thrs[4];
+ 
+@@ -2276,13 +2281,13 @@ peridot_user_bt_dump(char *out, uint32_t cap)
+ 	static const char *const watch[] = {
+ 		"MobileNotes", "Preferences", "kbd", "InputUI",
+ 		"SpringBoard", "backboardd", "iconservicesagent", "SBRendererService",
+-		"TextInput", "MobileSafari"
++		"TextInput", "MobileSafari", "audiomxd", "mediaserverd", "airplayd"
+ 	};
+ 	unsigned nt = 0;
+ 	proc_list_lock();
+ 	proc_t p;
+ 	LIST_FOREACH(p, &allproc, p_list) {
+-		if (nt >= 12) break;
++		if (nt >= 16) break;
+ 		int match = 0;
+ 		for (unsigned w = 0; w < (unsigned)(sizeof(watch) / sizeof(watch[0])); ++w) {
+ 			if (strncmp(p->p_comm, watch[w], 15) == 0) {
+diff --git a/bsd/kern/kern_shutdown.c b/bsd/kern/kern_shutdown.c
+index a887bab..0eb76de 100644
+--- a/bsd/kern/kern_shutdown.c
++++ b/bsd/kern/kern_shutdown.c
+@@ -73,6 +73,8 @@
+ 
+ uint32_t system_inshutdown = 0;
+ uint32_t final_shutdown_stage = 0;
++volatile int peridot_shutdown_howto = 0;
++volatile uint32_t peridot_shutdown_step = 0;
+ 
+ #if XNU_TARGET_OS_OSX
+ /* XXX should be in a header file somewhere, but isn't */
+@@ -302,6 +304,8 @@ reboot_kernel(int howto, char *message)
+ 		}
+ 		return EBUSY;
+ 	}
++	peridot_shutdown_howto = howto;
++	peridot_shutdown_step = 1;
+ 
+ 	lck_mtx_lock(&vm_swap_data_lock);
+ 
+@@ -345,6 +349,7 @@ reboot_kernel(int howto, char *message)
+ 		startTime = mach_absolute_time();
+ 		proc_shutdown(TRUE);
+ 		halt_log_enter("proc_shutdown", 0, mach_absolute_time() - startTime);
++		peridot_shutdown_step = (peridot_shutdown_step < 2) ? 2 : 5;
+ 
+ #if CONFIG_AUDIT
+ 		startTime = mach_absolute_time();
+@@ -387,7 +392,9 @@ reboot_kernel(int howto, char *message)
+ 			do_coredump = 0;
+ #endif /* COREDUMP || CONFIG_UCOREDUMP */
+ 			startTime = mach_absolute_time();
+-			vfs_unmountall(TRUE);
++			peridot_shutdown_step = 3;
++		vfs_unmountall(TRUE);
++		peridot_shutdown_step = 4;
+ 			halt_log_enter("vfs_unmountall", 0, mach_absolute_time() - startTime);
+ 		}
+ 
+@@ -396,13 +403,16 @@ reboot_kernel(int howto, char *message)
+ 		startTime = mach_absolute_time();
+ 		proc_shutdown(FALSE);
+ 		halt_log_enter("proc_shutdown", 0, mach_absolute_time() - startTime);
++		peridot_shutdown_step = (peridot_shutdown_step < 2) ? 2 : 5;
+ 
+ #if DEVELOPMENT || DEBUG
+ 		if (!(howto & RB_PANIC) || !kdp_has_polled_corefile())
+ #endif /* DEVELOPMENT || DEBUG */
+ 		{
+ 			startTime = mach_absolute_time();
+-			vfs_unmountall(FALSE);
++			peridot_shutdown_step = 6;
++		vfs_unmountall(FALSE);
++		peridot_shutdown_step = 7;
+ 			halt_log_enter("vfs_unmountall", 0, mach_absolute_time() - startTime);
+ 		}
+ 
+@@ -432,7 +442,9 @@ reboot_kernel(int howto, char *message)
+ 	 * drivers depend on to finish DMAs.
+ 	 */
+ 	startTime = mach_absolute_time();
++	peridot_shutdown_step = 8;
+ 	if_down_all();
++	peridot_shutdown_step = 9;
+ 	halt_log_enter("if_down_all", 0, mach_absolute_time() - startTime);
+ #endif /* NETWORKING */
+ 
+@@ -456,6 +468,7 @@ force_reboot:
+ 		hostboot_option = HOST_REBOOT_UPSDELAY;
+ 	}
+ 
++	peridot_shutdown_step = 10;
+ 	host_reboot(host_priv_self(), hostboot_option);
+ 	/*
+ 	 * should not be reached
+@@ -861,6 +874,12 @@ sigterm_loop:
+ 	sd_closelog(ctx);
+ 
+ 	if (only_non_dext) {
++		/* PERIDOT_F343_CLEAN_SHUTDOWN: suspend other initproc threads before vfs_unmountall(TRUE)
++		 * so launchd worker threads cannot SIGBUS on unmounted shared-cache/OwnerData pages
++		 * and panic("initproc exited") into a reboot. */
++		if (initproc != PROC_NULL) {
++			task_suspend_internal(proc_task(initproc));
++		}
+ 		return;
+ 	}
+ 
+diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+index 0eb7bb9..5b7d43e 100644
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -4419,11 +4419,16 @@ native_sandbox_grant(IOService * service)
+ 
+ /* The kobject filter grant (osfmk/device/iokit_rpc.c native_kobj_map_grant): the native GPU driver's user client only. */
+ extern "C" boolean_t native_adreno_connect_granted(io_object_t obj);
++/* PERIDOT_F255_AUDIO_HAL_UUID: grant kobject map/unmap to both AGXDeviceUserClient and PeridotAudioUserClient */
+ extern "C" boolean_t
+ native_adreno_connect_granted(io_object_t obj)
+ {
+ 	IOUserClient * client = OSDynamicCast(IOUserClient, (OSObject *) obj);
+-	return client && 0 == strcmp(client->getMetaClass()->getClassName(), "AGXDeviceUserClient");
++	if (!client) {
++		return FALSE;
++	}
++	const char * cn = client->getMetaClass()->getClassName();
++	return (0 == strcmp(cn, "AGXDeviceUserClient")) || (0 == strcmp(cn, "PeridotAudioUserClient"));
+ }
+ 
+ kern_return_t
+diff --git a/osfmk/arm/cpu_common.c b/osfmk/arm/cpu_common.c
+index f6ced1e..525c319 100644
+--- a/osfmk/arm/cpu_common.c
++++ b/osfmk/arm/cpu_common.c
+@@ -983,6 +983,10 @@ ml_cpu_can_exit(__unused int cpu_id)
+ 
+ #endif /* USE_APPLEARMSMP */
+ 
++	/* PERIDOT_F306_PSCI_HOTPLUG: allow non-boot secondary CPUs to offline via ArmCpu PSCI_CPU_OFF */
++	if (enable_processor_exit && cpu_id != boot_cpu_id) {
++		return true;
++	}
+ 	return false;
+ }
+ 
+diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
+index 2070909..52d19cd 100644
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -354,6 +354,10 @@ cpu_sleep(void)
+ #endif /* APPLEVIRTUALPLATFORM */
+ 	}
+ #else
++	/* PERIDOT_F307_CPU_SLEEP_TOKEN: notify cpu_exit_wait() before ArmCpu::quiesceCPU() executes PSCI_CPU_OFF */
++	cpu_data_ptr->cpu_sleep_token = ARM_CPU_ON_SLEEP_PATH;
++	__builtin_arm_dsb(DSB_ISH);
++	CleanPoU_Dcache();
+ 	PE_cpu_machine_quiesce(cpu_data_ptr->cpu_id);
+ #endif
+ 	/*NOTREACHED*/
+diff --git a/osfmk/kern/processor.c b/osfmk/kern/processor.c
+index 3e35085..ed05a4f 100644
+--- a/osfmk/kern/processor.c
++++ b/osfmk/kern/processor.c
+@@ -171,7 +171,8 @@ TUNABLE(bool, support_bootcpu_shutdown, "support_bootcpu_shutdown", false);
+ #if __x86_64__ || XNU_ENABLE_PROCESSOR_EXIT
+ TUNABLE(bool, enable_processor_exit, "processor_exit", true);
+ #else
+-TUNABLE(bool, enable_processor_exit, "processor_exit", false);
++/* PERIDOT_F305_CPU_HOTPLUG: enable processor_exit for standby big-core PSCI_CPU_OFF */
++TUNABLE(bool, enable_processor_exit, "processor_exit", true);
+ #endif
+ 
+ SECURITY_READ_ONLY_LATE(int)              boot_cpu_id = 0;
+@@ -2032,3 +2033,20 @@ sched_perfcontrol_inherit_recommendation_from_tg(__unused perfcontrol_class_t pe
+ }
+ 
+ #endif /* defined(__arm64__) */
++
++/* PERIDOT_F305_CPU_HOTPLUG: kernel-internal CPU hotplug helper (never touches boot CPU 0) */
++kern_return_t peridot_cpu_set_online(int cpu_id, int online);
++extern void peridot_enable_cpu_hotplug_once(void);
++kern_return_t
++peridot_cpu_set_online(int cpu_id, int online)
++{
++	if (cpu_id <= 0 || cpu_id >= MAX_CPUS) {
++		return KERN_INVALID_ARGUMENT;
++	}
++	processor_t p = processor_array[cpu_id];
++	if (p == PROCESSOR_NULL || !p->processor_booted) {
++		return KERN_INVALID_ARGUMENT;
++	}
++	peridot_enable_cpu_hotplug_once();
++	return online ? processor_start_from_user(p) : processor_exit_from_user(p);
++}
+diff --git a/osfmk/kern/sched_prim.c b/osfmk/kern/sched_prim.c
+index b2aae03..736da02 100644
+--- a/osfmk/kern/sched_prim.c
++++ b/osfmk/kern/sched_prim.c
+@@ -2375,6 +2375,61 @@ static bool these_processors_are_running_realtime_threads(processor_set_t pset,
+ #else /* !CONFIG_SCHED_SMT */
+ processor_t pset_choose_processor_for_realtime_thread(processor_set_t pset, processor_t skip_processor, bool skip_spills);
+ #endif /* !CONFIG_SCHED_SMT */
++/* PERIDOT_F362_RT_BIG_ONLY: per-CPU RT dispatch telemetry (exported to PeridotUsbSerial [z]) */
++volatile uint32_t peridot_rt_cpu_runs[8] = {0};
++/* PERIDOT_F365_FG_BIG_CORE: per-CPU foreground (pri >= 47) dispatch telemetry + MSB helper */
++volatile uint32_t peridot_fg_cpu_runs[8] = {0};
++volatile uint32_t peridot_fg_big_defer = 0;
++volatile uint32_t peridot_fg_a520_evict = 0;
++
++/* PERIDOT_F367_A520_AVOID_FG: evict FG/UI (>=47) unbound threads off A520 (0..2)
++ * whenever any big/prime core (3..7) is idle or running a strictly lower-priority thread.
++ * Called with pset_lock held. Zero starvation: returns false if all 5 big cores run >= pri. */
++extern volatile uint32_t peridot_orient_boost_active __attribute__((weak_import));
++static inline bool
++peridot_a520_should_avoid_fg(processor_set_t pset, processor_t processor, thread_t thread)
++{
++	if (thread->bound_processor != PROCESSOR_NULL ||
++	    thread->sched_pri < BASEPRI_FOREGROUND) {
++		return false;
++	}
++	/* PERIDOT_F371_ORIENT_X4_PROMOTE: during 1500ms rotation burst, promote UI main thread
++	 * (pri == 47, excluding backboardd pri=54) off A720 (3..6) onto idle prime X4 (cpu 7). */
++	if (processor->cpu_id >= 3) {
++		if (processor->cpu_id <= 6 &&
++		    thread->sched_pri == BASEPRI_FOREGROUND &&
++		    (&peridot_orient_boost_active != NULL) &&
++		    __atomic_load_n(&peridot_orient_boost_active, __ATOMIC_ACQUIRE) != 0u) {
++			uint64_t x4_idle = pset->cpu_state_map[PROCESSOR_IDLE] &
++			    pset->recommended_bitmask & (1ULL << 7);
++			if (x4_idle != 0) {
++				return true;
++			}
++		}
++		return false;
++	}
++	uint64_t big_idle = pset->cpu_state_map[PROCESSOR_IDLE] &
++	    pset->recommended_bitmask & ~((uint64_t)0x7ULL);
++	if (big_idle != 0) {
++		return true;
++	}
++	uint64_t big_act = (pset->cpu_state_map[PROCESSOR_RUNNING] |
++	    pset->cpu_state_map[PROCESSOR_DISPATCHING]) &
++	    pset->recommended_bitmask & ~((uint64_t)0x7ULL);
++	for (int c = 7; c >= 3; --c) {
++		if ((big_act & (1ULL << c)) && processor_array[c] != PROCESSOR_NULL &&
++		    processor_array[c]->current_pri < thread->sched_pri) {
++			return true;
++		}
++	}
++	return false;
++}
++static inline int
++peridot_msb_first64(uint64_t mask)
++{
++	return mask ? (63 - __builtin_clzll(mask)) : -1;
++}
++
+ static bool sched_ok_to_run_realtime_thread(processor_set_t pset, processor_t processor, bool as_backup);
+ 
+ static bool
+@@ -2451,6 +2506,8 @@ thread_select(thread_t          thread,
+ 	__kdebug_only int loop_count = -1;
+ 
+ 	bool current_thread_can_keep_running = false;
++	processor_t peridot_wake_big = PROCESSOR_NULL;
++	sched_ipi_type_t peridot_wake_ipi = SCHED_IPI_NONE;
+ 
+ #if CONFIG_SCHED_SMT
+ 	int timeout_count = sched_backup_cpu_timeout_count;
+@@ -2584,7 +2641,11 @@ thread_select(thread_t          thread,
+ 
+ 		bool bound_elsewhere     = thread->bound_processor != PROCESSOR_NULL && thread->bound_processor != processor;
+ 
+-		bool avoid_processor     = !is_yielding && SCHED(avoid_processor_enabled) && SCHED(thread_avoid_processor)(processor, thread, *reason);
++		bool peridot_evict_fg    = !is_yielding && peridot_a520_should_avoid_fg(pset, processor, thread);
++		if (peridot_evict_fg) {
++			__atomic_fetch_add(&peridot_fg_a520_evict, 1u, __ATOMIC_RELAXED);
++		}
++		bool avoid_processor     = peridot_evict_fg || (!is_yielding && SCHED(avoid_processor_enabled) && SCHED(thread_avoid_processor)(processor, thread, *reason));
+ 
+ 		bool ok_to_run_realtime_thread = sched_ok_to_run_realtime_thread(pset, processor, true);
+ 
+@@ -2720,6 +2781,9 @@ pick_new_rt_thread:
+ 			pset_assert_locked(pset);
+ 			if (new_thread != THREAD_NULL) {
+ 				select_outcome = SELECT_NEW_RT;
++				if (processor->cpu_id < 8) {
++					__atomic_fetch_add(&peridot_rt_cpu_runs[processor->cpu_id], 1u, __ATOMIC_RELAXED);
++				}
+ 
+ 				processor->deadline = new_thread->realtime.deadline;
+ 				pset_commit_processor_to_new_thread(pset, processor, new_thread);
+@@ -2818,11 +2882,64 @@ send_followup_ipi_before_idle:
+ 
+ 		processor->deadline = RT_DEADLINE_NONE;
+ 
++		/* PERIDOT_F366_FG_BIG_ONLY: stop idle A520 (0..2) from stealing FG/UI (>=47)
++		 * threads from shared clutch root while any big/prime core (3..7) is idle.
++		 * Safe fallback: when all big cores 3..7 are busy, A520 runs normally. */
++#if CONFIG_SCHED_CLUTCH
++		if (cpu_id < 3 &&
++		    !current_thread_can_keep_running &&
++		    !SCHED(processor_bound_count)(processor) &&
++		    pset->pset_clutch_root.scr_thr_count > 0 &&
++		    pset->pset_clutch_root.scr_priority >= BASEPRI_FOREGROUND) {
++			int top_pri = pset->pset_clutch_root.scr_priority;
++			uint64_t big_idle = pset->cpu_state_map[PROCESSOR_IDLE] &
++			    pset->recommended_bitmask & ~((uint64_t)0x7ULL);
++			if (big_idle != 0) {
++				int bc = peridot_msb_first64(big_idle);
++				if (bc >= 3 && bc < 8 && processor_array[bc] != PROCESSOR_NULL &&
++				    processor_array[bc]->state == PROCESSOR_IDLE) {
++					peridot_wake_big = processor_array[bc];
++					peridot_wake_ipi = sched_ipi_action(peridot_wake_big, NULL, SCHED_IPI_EVENT_PREEMPT);
++					__atomic_fetch_add(&peridot_fg_big_defer, 1u, __ATOMIC_RELAXED);
++					break;
++				}
++			} else {
++				/* All big cores active: if any big core runs < top_pri, preempt it instead of letting A520 steal FG! */
++				uint64_t big_act = (pset->cpu_state_map[PROCESSOR_RUNNING] |
++				    pset->cpu_state_map[PROCESSOR_DISPATCHING]) &
++				    pset->recommended_bitmask & ~((uint64_t)0x7ULL);
++				processor_t vic = PROCESSOR_NULL;
++				integer_t vic_pri = top_pri;
++				for (int c = 7; c >= 3; --c) {
++					if ((big_act & (1ULL << c)) && processor_array[c] != PROCESSOR_NULL) {
++						integer_t cp = processor_array[c]->current_pri;
++						if (cp < vic_pri) {
++							vic_pri = cp;
++							vic = processor_array[c];
++						}
++					}
++				}
++				if (vic != PROCESSOR_NULL) {
++					if (!bit_test(pset->pending_AST_URGENT_cpu_mask, vic->cpu_id) &&
++					    !atomic_bit_test(&pset->pending_AST_PREEMPT_cpu_mask, vic->cpu_id, memory_order_relaxed)) {
++						peridot_wake_big = vic;
++						peridot_wake_ipi = sched_ipi_action(vic, NULL, SCHED_IPI_EVENT_PREEMPT);
++					}
++					__atomic_fetch_add(&peridot_fg_big_defer, 1u, __ATOMIC_RELAXED);
++					break;
++				}
++			}
++		}
++#endif /* CONFIG_SCHED_CLUTCH */
++
+ 		/* No RT threads, so let's look at the regular threads. */
+ 		if ((new_thread = SCHED(choose_thread)(processor, MINPRI, current_thread_can_keep_running ? thread : THREAD_NULL, *reason)) != THREAD_NULL) {
+ 			if (new_thread != thread) {
+ 				/* Going to context-switch */
+ 				select_outcome = SELECT_NEW;
++				if (new_thread->sched_pri >= BASEPRI_FOREGROUND && processor->cpu_id < 8) {
++					__atomic_fetch_add(&peridot_fg_cpu_runs[processor->cpu_id], 1u, __ATOMIC_RELAXED);
++				}
+ 				pset_commit_processor_to_new_thread(pset, processor, new_thread);
+ 
+ 				clear_pending_AST_bits(pset, processor, select_outcome);
+@@ -2974,6 +3091,9 @@ send_followup_ipi_before_idle:
+ 	/* Invoked with pset locked, returns with pset unlocked */
+ 	processor->next_idle_short = SCHED(processor_balance)(processor, pset);
+ 	/* pset lock is dropped */
++	if (peridot_wake_big != PROCESSOR_NULL && peridot_wake_ipi != SCHED_IPI_NONE) {
++		sched_ipi_perform(peridot_wake_big, peridot_wake_ipi);
++	}
+ 
+ 	KTRC(MACHDBG_CODE(DBG_MACH_SCHED, MACH_SCHED_THREAD_SELECT) | DBG_FUNC_END,
+ 	    (uintptr_t)thread_tid(processor->idle_thread), pset->pending_AST_URGENT_cpu_mask, loop_count, select_outcome);
+@@ -4729,6 +4849,12 @@ choose_processor_smt(
+ 			processor = PROCESSOR_NULL;
+ 		} else if (!processor->is_recommended) {
+ 			processor = PROCESSOR_NULL;
++		} else if (thread->sched_pri >= BASEPRI_FOREGROUND &&
++		           processor->cpu_id < 3 &&
++		           (pset_available_cpumap(pset) & ~((cpumap_t)0x7ULL)) != 0) {
++			/* PERIDOT_F365_FG_BIG_CORE + PERIDOT_F361_RT_NO_E_FASTTRACK: do not let RT or interactive/FG threads (>= 37)
++			 * fast-track back onto A520 E-cores (0..2) when A720/X4 big cores (3..7) are available. */
++			processor = PROCESSOR_NULL;
+ 		} else {
+ 			switch (processor->state) {
+ 			case PROCESSOR_START:
+@@ -5120,6 +5246,12 @@ choose_processor(
+ 			processor = PROCESSOR_NULL;
+ 		} else if (!processor->is_recommended) {
+ 			processor = PROCESSOR_NULL;
++		} else if (thread->sched_pri >= BASEPRI_FOREGROUND &&
++		           processor->cpu_id < 3 &&
++		           (pset_available_cpumap(pset) & ~((cpumap_t)0x7ULL)) != 0) {
++			/* PERIDOT_F365_FG_BIG_CORE + PERIDOT_F361_RT_NO_E_FASTTRACK: do not let RT or interactive/FG threads (>= 37)
++			 * fast-track back onto A520 E-cores (0..2) when A720/X4 big cores (3..7) are available. */
++			processor = PROCESSOR_NULL;
+ 		} else {
+ 			switch (processor->state) {
+ 			case PROCESSOR_START:
+@@ -5216,6 +5348,18 @@ choose_processor(
+ 		/* there shouldn't be a pending AST if the processor is idle */
+ 		assert((idle_map & pset->pending_AST_URGENT_cpu_mask) == 0);
+ 
++		/* PERIDOT_F367_A520_AVOID_FG: FG/UI (>=47) picks X4(7) -> A720(6..3) BEFORE preferred_idle_map */
++		if (thread->sched_pri >= BASEPRI_FOREGROUND) {
++			uint64_t fg_big_idle = idle_map & ~((uint64_t)0x7ULL);
++			if (fg_big_idle != 0) {
++				int bcpu = peridot_msb_first64(fg_big_idle);
++				if (bcpu >= 3 && bcpu < 8) {
++					processor = processor_array[bcpu];
++					return processor;
++				}
++			}
++		}
++
+ 		/*
+ 		 * Look at the preferred cores first.
+ 		 */
+@@ -5247,7 +5391,23 @@ choose_processor(
+ 
+ 		/*
+ 		 * Fall back to any remaining idle cores if none of the preferred ones and non-avoided ones are available.
++		 * PERIDOT_F365_FG_BIG_CORE: SM8635 single-pset Clutch awareness (0..2=A520, 3..6=A720, 7=X4):
++		 *   - Foreground/UI (>=47): prime X4 (7) then A720 (6..3) first;
++		 *   - User-Initiated (37..46): A720 (3..6) then X4 (7) first;
++		 *   - Default/Background (<37): A520 (0..2) first, spilling to big cores only when E-cores are busy.
+ 		 */
++		if (thread->sched_pri >= BASEPRI_FOREGROUND) {
++			uint64_t big_idle = idle_map & ~((uint64_t)0x7ULL);
++			if (big_idle != 0) {
++				cpuid = (thread->sched_pri >= BASEPRI_FOREGROUND)
++				    ? peridot_msb_first64(big_idle)
++				    : lsb_first(big_idle);
++				if (cpuid >= 0) {
++					processor = processor_array[cpuid];
++					return processor;
++				}
++			}
++		}
+ 		cpuid = lsb_first(idle_map);
+ 		if (cpuid >= 0) {
+ 			processor = processor_array[cpuid];
+@@ -5267,6 +5427,8 @@ choose_processor(
+ 			active_map &= ~os_atomic_load(&pset->pending_AST_PREEMPT_cpu_mask, relaxed);
+ 		}
+ 
++		integer_t big_lowest_priority = MAXPRI + 1;
++		processor_t big_lp_processor = PROCESSOR_NULL;
+ 		active_map = bit_ror64(active_map, (pset->last_chosen + 1));
+ 		for (int rotid = lsb_first(active_map); rotid >= 0; rotid = lsb_next(active_map, rotid)) {
+ 			cpuid = ((rotid + pset->last_chosen + 1) & 63);
+@@ -5277,6 +5439,11 @@ choose_processor(
+ 				lowest_priority = cpri;
+ 				lp_processor = processor;
+ 			}
++			if (cpuid >= 3 && (cpri < big_lowest_priority ||
++			    (cpri == big_lowest_priority && big_lp_processor && cpuid > big_lp_processor->cpu_id))) {
++				big_lowest_priority = cpri;
++				big_lp_processor = processor;
++			}
+ 
+ 			integer_t ccount = SCHED(processor_runq_count)(processor);
+ 			if (ccount < lowest_count) {
+@@ -5285,6 +5452,17 @@ choose_processor(
+ 			}
+ 		}
+ 
++		/*
++		 * PERIDOT_F365_FG_BIG_CORE: if a foreground/UI thread (>=47) can preempt a lower-priority
++		 * thread currently occupying a big/prime core (3..7), take that big core first.
++		 */
++		if (thread->sched_pri >= BASEPRI_FOREGROUND &&
++		    big_lp_processor != PROCESSOR_NULL &&
++		    thread->sched_pri > big_lowest_priority) {
++			pset->last_chosen = big_lp_processor->cpu_id;
++			return big_lp_processor;
++		}
++
+ 		/*
+ 		 * We prefer preempting a lower priority active processor over directly
+ 		 * waking up an idle secondary.
+@@ -5798,7 +5976,8 @@ csw_check_locked(
+ 	 *
+ 	 * TODO: Should these set AST_REBALANCE?
+ 	 */
+-	if (SCHED(avoid_processor_enabled) && SCHED(thread_avoid_processor)(processor, thread, check_reason)) {
++	if ((SCHED(avoid_processor_enabled) && SCHED(thread_avoid_processor)(processor, thread, check_reason)) ||
++	    peridot_a520_should_avoid_fg(pset, processor, thread)) {
+ 		return check_reason | AST_PREEMPT;
+ 	}
+ 
+@@ -7636,6 +7815,58 @@ sched_is_cpu_init_completed(void)
+ 	return pcs.pcs_init_completed;
+ }
+ 
++/* PERIDOT_F306_PSCI_HOTPLUG: finalize pcs state & release boot suspend_count without touching Edge matrix */
++void peridot_enable_cpu_hotplug_once(void);
++void
++peridot_enable_cpu_hotplug_once(void)
++{
++	static uint32_t peridot_pcs_done;
++	if (pcs.pcs_init_completed) {
++		return;
++	}
++	if (!os_atomic_cmpxchg(&peridot_pcs_done, 0u, 1u, acq_rel)) {
++		return;
++	}
++	lck_mtx_lock(&cluster_powerdown_lock);
++	if (pcs.pcs_init_completed) {
++		lck_mtx_unlock(&cluster_powerdown_lock);
++		return;
++	}
++	if (sched_update_powered_cores_thread == THREAD_NULL) {
++		sched_cond_init(&sched_update_powered_cores_wakeup);
++		kern_return_t kr = kernel_thread_start_priority(
++		    sched_update_powered_cores_continue,
++		    NULL, MAXPRI_KERNEL, &sched_update_powered_cores_thread);
++		if (kr != KERN_SUCCESS) {
++			lck_mtx_unlock(&cluster_powerdown_lock);
++			return;
++		}
++		thread_set_thread_name(sched_update_powered_cores_thread, "sched_update_powered_cores");
++	}
++	spl_t s = splsched();
++	simple_lock(&sched_available_cores_lock, LCK_GRP_NULL);
++	pcs.pcs_managed_cores = pcs.pcs_effective.pcs_online_cores;
++	pcs.pcs_requested_online_user = pcs.pcs_managed_cores;
++	pcs.pcs_requested_online_clpc_system = pcs.pcs_managed_cores;
++	pcs.pcs_requested_online_clpc_user = pcs.pcs_managed_cores;
++	cpumap_t req_sys = 0;
++	for (int cid = 0; cid < machine_info.logical_cpu_max; cid++) {
++		if (!ml_cpu_can_exit(cid)) {
++			bit_set(req_sys, cid);
++		}
++	}
++	pcs.pcs_required_online_system = req_sys;
++	pcs.pcs_effective.pcs_powerdown_recommended_cores = pcs.pcs_managed_cores;
++	pcs.pcs_requested = sched_compute_requested_powered_cores();
++	pcs.pcs_init_completed = true;
++	simple_unlock(&sched_available_cores_lock);
++	splx(s);
++	lck_mtx_unlock(&cluster_powerdown_lock);
++	if (pcs.pcs_powerdown_suspend_count > 0) {
++		resume_cluster_powerdown();
++	}
++}
++
+ processor_reason_t last_sched_update_powered_cores_continue_reason;
+ 
+ static void OS_NORETURN
+@@ -9477,6 +9708,11 @@ processor_is_fast_track_candidate_for_realtime_thread(processor_set_t pset, proc
+ 	}
+ #endif
+ 
++	/* PERIDOT_F362_RT_BIG_ONLY: never fast-track RT onto A520 (CPU 0..2) when big cores exist */
++	if (cpuid < 3 && (pset_available_cpumap(pset) & ~((cpumap_t)0x7ULL)) != 0) {
++		return false;
++	}
++
+ 	cpumap_t fasttrack_map = pset_available_cpumap(pset) & ~pset->pending_AST_URGENT_cpu_mask & ~pset->realtime_map;
+ 
+ 	return bit_test(fasttrack_map, cpuid);
+@@ -9540,9 +9776,14 @@ sched_ok_to_run_realtime_thread(processor_set_t pset, processor_t processor, boo
+ 		ok_to_run_realtime_thread = (sched_allow_rt_smt && all_available_primaries_are_running_realtime_threads(pset, as_backup));
+ 	}
+ #else /* CONFIG_SCHED_SMT */
+-	(void)pset;
+-	(void)processor;
+ 	(void)as_backup;
++	/* PERIDOT_F362_RT_BIG_ONLY: keep RT threads off A520 (CPU 0..2) unless big cores are saturated/offline */
++	if (processor->cpu_id < 3) {
++		cpumap_t big_free = pset_available_cpumap(pset) & ~((cpumap_t)0x7ULL) & ~pset->realtime_map;
++		if (rt_runq_count(pset) <= bit_count(big_free)) {
++			ok_to_run_realtime_thread = false;
++		}
++	}
+ #endif /* CONFIG_SCHED_SMT */
+ 	return ok_to_run_realtime_thread;
+ }
+diff --git a/osfmk/kern/sched_rt.c b/osfmk/kern/sched_rt.c
+index 531dbfe..0474eb3 100644
+--- a/osfmk/kern/sched_rt.c
++++ b/osfmk/kern/sched_rt.c
+@@ -404,7 +404,8 @@ try_again:
+ 				ast_urgent_pending |= pset->pending_AST_URGENT_cpu_mask;
+ 
+ 				if (rt_runq_count(pset) < lowest_count) {
+-					int cpuid = bit_first(available_map);
++					/* PERIDOT_F362_RT_BIG_ONLY: pick big core first */
++					int cpuid = peridot_rt_pick_big_cpu(available_map);
+ 					assert(cpuid >= 0);
+ 					lc_processor = processor_array[cpuid];
+ 					lowest_count = rt_runq_count(pset);
+@@ -457,6 +458,24 @@ no_available_cpus:
+  * Called with thread and starting_pset locked. The returned processor's pset is
+  * locked on return.
+  */
++/* PERIDOT_F359_RT_BIG_CORES:
++ * On SM8635 SMP topology (single pset), CPUs 0..2 are in-order A520 E-cores while
++ * CPUs 3..6 are A720 P-cores (2.19 GHz) and CPU 7 is X4 Prime (2.30 GHz).
++ * Default lsb_first() pins audiomxd 256-sample spatial-audio RT threads onto A520
++ * cores 0..2 (~4.2ms IO duration -> SafetyViolationOccurred & RTAID mute).
++ * Prefer big/prime cores (mask ~0x7ULL) from highest CPU ID down; fall back to
++ * CPUs 2..0 only when all big/prime cores are already running RT or unavailable. */
++static inline int
++peridot_rt_pick_big_cpu(cpumap_t cpu_map)
++{
++	if (cpu_map == 0) {
++		return -1;
++	}
++	cpumap_t big = cpu_map & ~((cpumap_t)0x7ULL);
++	cpumap_t m = big ? big : cpu_map;
++	return 63 - __builtin_clzll((unsigned long long)m);
++}
++
+ processor_t
+ sched_rt_choose_processor(
+ 	const processor_set_t starting_pset,
+@@ -546,7 +565,7 @@ sched_rt_choose_processor(
+ 		/* Choose an arbitrary available and recommended processor from the pset.
+ 		 * It won't get preempted anyways, since this thread has a later
+ 		 * deadline. */
+-		int processor_id = lsb_first(pset_available_cpumap(pset));
++		int processor_id = peridot_rt_pick_big_cpu(pset_available_cpumap(pset));
+ 
+ 		/* starting_pset had available, recommended processors coming into
+ 		 * rt_choose_processor(), but that might have changed after dropping the
+@@ -1085,7 +1104,7 @@ pset_choose_processor_for_realtime_thread(processor_set_t pset, processor_t skip
+ 		cpu_map &= ~pset->rt_pending_spill_cpu_mask;
+ 	}
+ 
+-	int rotid = lsb_first(cpu_map);
++	int rotid = peridot_rt_pick_big_cpu(cpu_map);
+ 	if (rotid >= 0) {
+ 		return processor_array[rotid];
+ 	}
+@@ -1100,7 +1119,7 @@ pset_choose_processor_for_realtime_thread(processor_set_t pset, processor_t skip
+ 	if (bit_count(non_realtime_map) > rt_runq_count(pset)) {
+ 		cpu_map = non_realtime_map;
+ 		assert(cpu_map != 0);
+-		int cpuid = bit_first(cpu_map);
++		int cpuid = peridot_rt_pick_big_cpu(cpu_map);
+ 		assert(cpuid >= 0);
+ 		return processor_array[cpuid];
+ 	}
+@@ -1129,6 +1148,10 @@ pset_choose_furthest_deadline_processor_for_realtime_thread(processor_set_t pset
+ 	if (skip_spills) {
+ 		cpu_map &= ~pset->rt_pending_spill_cpu_mask;
+ 	}
++	/* PERIDOT_F362_RT_BIG_ONLY: prefer A720/X4 (CPU 3..7) over A520 (CPU 0..2) */
++	if ((cpu_map & ~((cpumap_t)0x7ULL)) != 0) {
++		cpu_map &= ~((cpumap_t)0x7ULL);
++	}
+ 
+ 	for (int cpuid = bit_first(cpu_map); cpuid >= 0; cpuid = bit_next(cpu_map, cpuid)) {
+ 		processor_t processor = processor_array[cpuid];
+@@ -1172,6 +1195,9 @@ pset_choose_furthest_deadline_processor_for_realtime_thread(processor_set_t pset
+ 		cpu_map = pset_available_cpumap(pset) & pset->pending_AST_URGENT_cpu_mask;
+ 		assert(skip_processor == PROCESSOR_NULL);
+ 		assert(skip_spills == false);
++		if ((cpu_map & ~((cpumap_t)0x7ULL)) != 0) {
++			cpu_map &= ~((cpumap_t)0x7ULL);
++		}
+ 
+ 		for (int cpuid = bit_first(cpu_map); cpuid >= 0; cpuid = bit_next(cpu_map, cpuid)) {
+ 			processor_t processor = processor_array[cpuid];

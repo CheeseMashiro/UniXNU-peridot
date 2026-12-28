@@ -1,0 +1,28 @@
+# Peridot f220 4 KiB page preheat cluster tuning (preheat_min_bytes 32 KiB -> 128 KiB, preheat_max_bytes -> 1 MiB)
+diff --git a/osfmk/vm/vm_object.c b/osfmk/vm/vm_object.c
+--- a/osfmk/vm/vm_object.c
++++ b/osfmk/vm/vm_object.c
+@@ -6924,11 +6924,21 @@
+  * are odd multiples of PAGE_SIZE.
+  */
+ #if !XNU_TARGET_OS_OSX
+-unsigned int preheat_max_bytes = (1024 * 512);
++/* PERIDOT_F220_PREHEAT: this port runs 4 KiB pages (PAGE_SHIFT_CONST 12) instead of
++ * the 16 KiB pages the rest of iOS is tuned for, so every file-backed miss costs four
++ * times as many faults for the same amount of data. The device log shows the cost is
++ * dominated by per-I/O latency rather than bandwidth: lsd averaged 1.06 ms and xpcproxy
++ * 1.88 ms per vm_fault, which is one UFS round trip per cluster. Raising the priming
++ * cluster from 8 pages (32 KiB) to 32 pages (128 KiB) and the ceiling from 512 KiB to
++ * the 1 MiB UPL limit cuts the number of round trips for a cold sequential scan by four.
++ * Both values stay sysctl-tunable through kern.preheat_min_bytes/kern.preheat_max_bytes,
++ * and vm_object_cluster_size still shrinks them when free pages drop below
++ * vm_page_throttle_limit, so this cannot pin memory on its own. */
++unsigned int preheat_max_bytes = MAX_UPL_TRANSFER_BYTES;
+ #else /* !XNU_TARGET_OS_OSX */
+ unsigned int preheat_max_bytes = MAX_UPL_TRANSFER_BYTES;
+ #endif /* !XNU_TARGET_OS_OSX */
+-unsigned int preheat_min_bytes = (1024 * 32);
++unsigned int preheat_min_bytes = (1024 * 128);
+ 
+ 
+ __private_extern__ void

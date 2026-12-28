@@ -1,0 +1,318 @@
+schema_version = 2
+
+# Board description of the Xiaomi Poco F6 / Redmi Turbo 3 (peridot, SM8635), read by the unixnu build driver.
+# Schema 2 defaults to the iPhone 17 (V57AP, 24A446) native 16 KiB mainline;
+# D17AP 16 KiB and 4 KiB legacy targets are selected via configs/peridot_d17ap_*_defconfig.
+
+[board]
+name = "peridot"
+soc = "SM8635"
+description = "Xiaomi Poco F6 / Redmi Turbo 3"
+kit = "peridot"
+soc_source = "sm8550"
+os_profile = "ios-27.0.1-24A446-v57ap"
+
+[arch]
+# Native 16 KiB CPU pages on the V57AP mainline (4 KiB supported via peridot_d17ap_4k_defconfig).
+page_size = 16384
+
+# Adreno 735 (SM8635, Cliffs): the GPU block is gen7_11_0 with the shared
+# A7XX GMU, so the uke A732 gen71100 kit applies. These values come from the
+# peridot DTB; no GPU memory pool is reserved yet, so the driver allocates its
+# context from the kernel VM until the ADT/UEFI pool is added.
+[gpu]
+model = "Adreno735"
+chip_id = "0x43030b00"
+compatible = "qcom,adreno-gpu-gen7-11-0"
+family = "ADRENO_7XX_GEN2"
+gpu_base = "0x3d00000"
+gpu_size = "0x40000"
+gmu_base = "0x3d68000"
+gmu_size = "0x37000"
+gmu_pdc_base = "0xb280000"
+gmu_pdc_size = "0x10000"
+gpucc_base = "0x3d90000"
+gpucc_size = "0xa000"
+gcc_base = "0x100000"
+smmu_base = "0x3da0000"
+smmu_size = "0x40000"
+sid_user = 0x00
+sid_secure = 0x02
+sid_gmu = 0x05
+gmem_bytes = "0x180000"
+gmu_chip_id = "0x70b0000"
+gmu_cgc_mode = "0x00020202"
+preempt_record_bytes = "0x225000"
+ubwc_version = 4
+ubwc_swizzle = 3
+highest_bank_bit = 16
+num_pwrlevels = 13
+initial_pwrlevel = 10
+min_pwrlevel = 12
+max_pwrlevel = 0
+firmware_sqe = ["gen71100_sqe.fw"]
+firmware_gmu = ["gen71100_gmu.bin"]
+firmware_zap = ["gen71100_zap.mbn"]
+firmware_source = "/vendor/firmware + /odm/firmware"
+
+[gpu.firmware_pins."gen71100_sqe.fw"]
+bytes = 67700
+sha256 = "dc2488081cd444872d78fa4eb84dfec034a90f495050c9cb66d0bb3259d07a6b"
+
+[gpu.firmware_pins."gen71100_gmu.bin"]
+bytes = 80680
+sha256 = "435c7bac9a328b8a100df930b84b65b4d579e42be44785d0e60e3729291bb864"
+
+[gpu.firmware_pins."gen71100_zap.mbn"]
+bytes = 12088
+sha256 = "4f83d28f8eaf32c425c3869694757a1a475de22cacfffdca7a0818d7547ba5cf"
+
+[kernel]
+defconfig = "peridot_defconfig"
+archives = [
+  "build-corecrypto-14.py",
+  "build-corecrypto-14.py --namespace",
+  "build-libpthread-kernel.py",
+  "build-arm-driver.py ArmDTPlatform",
+  "build-arm-driver.py ArmCpu",
+  "build-arm-driver.py SoftwareAES",
+  "build-software-aes-bindings.py",
+  "build-gop-legacy-display.py",
+  "build-sheng-source-storage.py --policy-dir scripts/policies/ios-27.0.1-24A446",
+  "build-peridot-touch.py",
+  "build-fileset-release-reference.py --tree .",
+]
+config_fragments = ["arch:configs/common.config", "soc:configs/sm8550.config"]
+patch_series = ["arch:patches/xnu/series", "soc:patches/xnu-12377/series", "os:patches/xnu/series", "device:patches/xnu/series"]
+
+[components]
+include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "GopFramebuffer", "QcomGeniSpi", "AppleKeyStoreState", "XnuPrelink", "DarwinBoot", "VerifiedRoot", "AirNir", "ShengUfs", "RamBlock"]
+
+[device_tree]
+source = "device:dts/peridot.dts"
+include_dirs = ["soc:dts"]
+
+[adt.chosen.bytes]
+"mac-address-wifi0" = "028635675001"
+
+[adt.product]
+[adt.product.string]
+model = "V57AP"
+product-name = "iPhone 17"
+product-description = "iPhone 17"
+unique-model = "V57AP"
+sub-product-type = "iPhone18,3"
+artwork-device-idiom = "phone"
+artwork-display-gamut = "sRGB"
+artwork-dynamic-displaymode = "0"
+baseband-chipset = "mav25"
+[adt.product.u32]
+artwork-device-subtype = 2622
+artwork-scale-factor = 3
+large-format-phone = 0
+oled-display = 1
+thin-bezel = 1
+ui-background-quality = 100
+ui-pip = 1
+ui-reachability = 1
+ui-weather-quality = 100
+has-exclaves = 0
+exclaves-enabled = 0
+# f363: Enable MobileGestalt bluetooth-le so bluetoothd CloudPairing initializes
+# instead of returning nil (which forced AccessibilityHeadTracking=0 and reset
+# Spatial Audio Head Tracking back to Fixed).
+bluetooth-le = 1
+high-bandwidth-radio = 1
+personal-hotspot = 1
+# f438: Real D17AP (iPhone 13 / A15) uses UDID v2 (%08llX-%016llX from ChipID + ECID).
+# Without udid-version=2, libMobileGestalt falls back to legacy SHA1 UDID and queries
+# IMEI via CoreTelephonyClient sync XPC back into CommCenter during DataPlanManagerBootstrap -> self-deadlock.
+udid-version = 2
+[adt.product.bytes]
+display-corner-radius = "6000000003000000"
+# Real D17AP (iPhone14,5) 20-byte MobileGestalt product-id from DeviceTree.d17ap.im4p
+product-id = "17af4e7fd5db10aeff272d7e6f43e9e8cb96c1ad"
+[adt.product.audio.u32]
+acoustic-id = 8023
+safety-offset-seed-us = 500
+wireless-splitter = 1
+[adt.product.haptics.u32]
+# f292: Peridot has no Apple Taptic Engine actuator; clearing closed-loop haptics lets
+# _UIKeyboardFeedbackGenerator, ToneLibrary ringtones & charging sound use direct SystemSound audio!
+closed-loop = 0
+power-control-features = 0
+supports-3rd-party-haptics = 0
+[adt.defaults]
+[adt.chosen.u32]
+kernel-ctrr-to-be-enabled = 0
+
+[adt.defaults.u32]
+sleep-disabled = 1
+vmm-present = 1
+"kern.maxvnodes" = 32768
+[adt.buttons]
+[adt.buttons.string]
+compatible = "buttons"
+device_type = "buttons"
+[adt.buttons.strings]
+button-names = ["hold", "voldown", "volup"]
+[adt.buttons.u32]
+home-button-type = 2
+
+[firmware]
+config = "peridot"
+dsc = "Platforms/Xiaomi/peridotPkg/peridot.dsc"
+fd = "Build/peridotPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
+preflight = ["scripts/apply-peridot-firmware.py"]
+submodules = ["Common/Mu", "Common/Mu_OEM_Sample", "Silicium-ACPI", "Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl"]
+packages = [
+  "{uefi}",
+  "{uefi}/Platforms/Xiaomi",
+  "{tree}/package",
+  "{tree}/drivers/DarwinBoot",
+  "{edk2}",
+  "{uefi}/Common/Mu",
+  "{uefi}/Common/Mu_OEM_Sample",
+  "{uefi}/Silicon/Qualcomm",
+  "{uefi}/Silicon/Silicium",
+  "{uefi}/Silicium-ACPI",
+  "{uefi}/Silicium-ACPI/Platforms/Xiaomi",
+  "{uefi}/Silicium-ACPI/Silicon/Qualcomm",
+]
+
+[firmware.defines]
+ENABLE_SECUREBOOT = "1"
+DEVICE_MODEL = "peridot"
+MEMORY_PROTECTION = "TRUE"
+SHIP_MODE = "FALSE"
+BUILDID_STRING = "peridot-unixnu"
+
+[payload]
+volume = "PERIDOTES"
+size_mib = 112
+root_policies = "{tree}/build/sheng-source-storage/root-policies.bin"
+loader = "firmware"
+title = "peridot first boot: UniXNU"
+dram_size = "0x380000000"
+skip_setup_tool = "scripts/seed-data-skip-setup.py"
+panic_screen = false
+tools = true
+trust_cache_sha256 = []
+text_fixups = [
+  "dyld_shared_cache_arm64e.01,416f058,21020054,11000014",
+  "dyld_shared_cache_arm64e.01,4c8e65c,17010037,08000014",
+  "dyld_shared_cache_arm64e.01,4702038,c0120034,96000014",
+  "dyld_shared_cache_arm64e.01,4c191dc,40030037,00130037",
+  "VirtualAudio,1460b4,73170036,1f2003d5",
+  "VirtualAudio,10e468,49140036,1f2003d5",
+  "VirtualAudio,10e6e4,000600b7,30000014",
+  "VirtualAudio,35ae74,c0010036,1f2003d5",
+  "VirtualAudio,173350,801d0035,1f2003d5",
+  "VirtualAudio,1464e0,81870054,1f2003d5",
+  "VirtualAudio,31caac,f80a0994,000080d2",
+  "dasd,b7748,400200b4,c00c00b4",
+  "dyld_shared_cache_arm64e.28,39663e8,20008052,00008052",
+  "dyld_shared_cache_arm64e.28,39663f0,20008052,00008052",
+]
+kernel_args = [
+  "-v",
+  "peridot-island-top=0",
+  "peridot-corner-r=0",
+  # "fastbootdebug=1",  # optional resident UEFI fastboot debug mode
+  # "serial=3",  # disabled so -v uses framebuffer video console
+  "offline-legacy-register=1",
+  "offline-legacy-gop=1",
+  "offline-legacy-unit-scale=3",
+  "offline-legacy-pm=1",
+  "offline-legacy-validate=1",
+  "offline-legacy-transfer=1",
+  "offline-legacy-cpu-present=1",
+  "offline-hid-home=1",
+  "offline-hid-input=1",
+  "offline-legacy-phase=4",
+  "sheng-vsync=120",
+  "sheng-vsync-fixed=1",
+  "peridot-panel-hz=120",
+      "offline-apfs-load=1",
+  "boot-progress=2",
+  "-apfs_shared_datavolume",
+  "offline-key-events=1",
+  "peridot-touch=4",
+  "peridot-usb=2",
+  "peridot-wpss=3",
+  "peridot-adsp=2",
+  "peridot-battery=1",
+  "peridot-backlight=1",
+  "peridot-audio=1",
+  "peridot-bt-hal=0",
+  "sheng-data-persist=2",
+  "sheng-staged-apps=1",
+  "owner-staged-apps=1",
+  # "peridot-gpu=8",  # disabled until NativeAdrenoMetal.bundle is staged; avoids publishing AGXAccelerator with missing MetalPluginName
+  "peridot-gpu=8",
+  # "gpu-hud=1",
+  "peridot-gpu-agx=1",
+  "sheng-gpu-addon=1",
+  "sheng-fb-bgra=1",
+  "native-source-storage=1",
+
+  "native-ufs-root=1",
+  "sheng-disable-watchdogd=1",
+  "offline-mobile-graphics-load=1",
+  "sheng-lite=1",
+  "sheng-aks=1",
+  "sheng-no-lc=1",
+  "dk=0",
+  "peridot-fb-wc=1",
+  "sheng-smp=1",
+  "armcpu-spi-ipi=1",
+  "armcpu-self-ipi=1",
+  "use_contiguous_hint=0",
+]
+
+[payload.adt]
+chip_id = "0x8150"
+owned_memory_size = "0x180000000"
+root_match_volume_uuid = "A2237493-68A2-454A-BC51-E8F295BE13DF"
+packed_data_ramdisk = true
+persistent_data = true
+
+[payload.install]
+title = "Install and boot (128G Data)"
+confirm = "Initialize 128 GiB persistent Data store?"
+confirm_titles = ["Reset 128G Data (skip Setup)", "Reset 128G Data (with Setup)"]
+confirm_args = ["sheng-data-reset=1", "sheng-data-reset=2"]
+
+[bootimg.image]
+base = 0x80000000
+kernel_offset = 0x8000
+ramdisk_offset = 0x28000000
+tags_offset = 0x100
+pagesize = 4096
+header_version = 0
+os_version = "15.0.0"
+os_patch_level = "2025-06"
+
+[[bootimg.dtb_node]]
+path = "/chosen"
+props = [
+  { name = "linux,initrd-start", type = "x", value = "0xA8000000" },
+  { name = "linux,initrd-end", type = "x", value = "0xAF000000" },
+]
+
+[[bootimg.dtb_node]]
+path = "/reserved-memory/splash_region"
+props = [
+  { name = "label", type = "s", value = "cont_splash_region" },
+  { name = "reg", type = "x", value = ["0x0", "0xe3940000", "0x0", "0x2b00000"] },
+]
+
+[package]
+# Self-contained repository: UniXNU build driver lives at repository root.
+unixnu = "."
+# Hardware boot_a / boot_b partition limit on Xiaomi peridot (96.00 MiB).
+boot_partition_bytes = 100663296
+
+[package.defconfig]
+"ios-27.0.1-24A446-v57ap" = "peridot_defconfig"
+"ios-27.0.1-24A446" = "peridot_d17ap_16k_defconfig"

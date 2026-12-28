@@ -1,0 +1,137 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef NATIVE_ADRENO_MEMORY_H
+#define NATIVE_ADRENO_MEMORY_H
+#include <IOKit/IOTypes.h>
+#include <stddef.h>
+#include <stdint.h>
+class IOBufferMemoryDescriptor;
+class IOMemoryDescriptor;
+class IOMemoryMap;
+struct NativeAdrenoPhysicalSpan {uint64_t offset,physical,bytes;};
+struct NativeAdrenoCpuState {
+    uint64_t tcr,ttbr0,ttbr1,sctlr;
+    uint64_t kernel_page_bytes,kernel_map_page_bytes;
+};
+IOReturn NativeAdrenoQueryCpu4K(NativeAdrenoCpuState *);
+enum NativeAdrenoCacheOperation {NativeAdrenoClean,NativeAdrenoCleanInvalidate,NativeAdrenoInvalidate};
+IOReturn NativeAdrenoMaintainOwnedPages(void *,size_t,NativeAdrenoCacheOperation);
+/* The same over whole physical pages of DRAM, through the kernel's physical aperture: data cache lines are physically tagged, so this
+ * reaches lines another task's mapping left (an imported IOSurface). Apple's sys_dcache_flush is only a DSB, so user space cannot. */
+IOReturn NativeAdrenoMaintainPhysicalPages(uint64_t physical,size_t bytes,NativeAdrenoCacheOperation);
+/* Every CPU mapping of the spans' pages becomes write-combined (true) or takes the default cacheable attribute again (false). */
+IOReturn NativeAdrenoSetPagesCacheMode(const NativeAdrenoPhysicalSpan *,size_t count,bool write_combined);
+/* int-100 found a write-combined BO's page back at the default (cacheable) attribute with dirty IB lines: XNU's view machinery sets a page's
+ * attribute when it populates or tears down a device-pager view. Every page of the spans no longer write-combined is made so again (the pmap
+ * then rewrites every mapping it tracks and writes the page's cache lines back); *reset counts them. */
+IOReturn NativeAdrenoReassertWriteCombined(const NativeAdrenoPhysicalSpan *,size_t count,uint32_t *reset);
+
+/* Native XNU backing store, not a Metal device or user ABI. No IOMMU mapper,
+ * Linux fd/ioctl, hardware address, guessed PA or implicit destructor cleanup.
+ * Driver owns this object until release() succeeds; do not destroy/copy it
+ * with outstanding memory. Serialize every call under the queue/resource gate.
+ * Every published mapping/job must hold a device reference BEFORE publication,
+ * and retire it only after actual DMA quiescence and completed native TLB unmap.
+ * References are lifetime accounting, never fences or proof of quiescence. */
+class NativeAdrenoMemory final {
+    IOBufferMemoryDescriptor *descriptor_=nullptr;
+    IOMemoryDescriptor *imported_=nullptr;
+    IOMemoryMap *map_=nullptr;
+    bool read_only_=false;
+    void *mapping_=nullptr;
+    NativeAdrenoPhysicalSpan *spans_=nullptr;
+    size_t bytes_=0,span_count_=0,span_capacity_=0;
+    uint32_t device_references_=0;
+    bool prepared_=false,quarantined_=false,write_combined_=false,pooled_=false;
+    size_t pool_offset_=0;
+    IOReturn maintainImported(size_t offset,size_t bytes,NativeAdrenoCacheOperation);
+    void steal(NativeAdrenoMemory &o) noexcept {
+        descriptor_=o.descriptor_; imported_=o.imported_; map_=o.map_; read_only_=o.read_only_; mapping_=o.mapping_;
+        spans_=o.spans_; bytes_=o.bytes_; span_count_=o.span_count_; span_capacity_=o.span_capacity_;
+        device_references_=o.device_references_; prepared_=o.prepared_; quarantined_=o.quarantined_;
+        write_combined_=o.write_combined_; pooled_=o.pooled_; pool_offset_=o.pool_offset_;
+        o.descriptor_=nullptr; o.imported_=nullptr; o.map_=nullptr; o.mapping_=nullptr; o.spans_=nullptr;
+        o.bytes_=o.span_count_=o.span_capacity_=o.device_references_=0;
+        o.prepared_=o.quarantined_=o.write_combined_=o.pooled_=false; o.pool_offset_=0; o.read_only_=false;
+    }
+public:
+    NativeAdrenoMemory()=default;
+    ~NativeAdrenoMemory()=default;
+    NativeAdrenoMemory(const NativeAdrenoMemory &)=delete;
+    NativeAdrenoMemory &operator=(const NativeAdrenoMemory &)=delete;
+    /* Move-only: a client teardown hands the backing store to the deferred reaper, which releases it only after the dying task's
+     * pmap is gone (freeing inline raced pmap_assert_free against the task's pmap teardown). */
+    NativeAdrenoMemory(NativeAdrenoMemory &&other) noexcept {steal(other);}
+    NativeAdrenoMemory &operator=(NativeAdrenoMemory &&other) noexcept {if(this!=&other){steal(other);}return *this;}
+    /* Explicit driver budget; bounded to 256MiB per backing object for now.
+     * Error may retain quarantined allocation state if complete() fails.
+     * Caller always keeps this object and checks quarantined(), even on error.
+     * CPU native4K state and kernel page ABI are checked before allocation.
+     * prepare(), raw unmapped physical segments, span/PA bounds and optional
+     * physical contiguity are verified before zeroing/PoC publication. */
+    /* `pooled`: take the bytes from the BO pool when one is reserved and has room. Only user BOs do: the pool is write-combined for
+     * the CPU (writeCombinePool), and the kernel's own objects (SMMU tables, ring, fence and firmware pages) are walked or read by the
+     * CPU through their cacheable mapping (int-153: page tables from the write-combined pool made each map's table update 2.6x slower). */
+    IOReturn allocate(size_t bytes,unsigned output_bits,bool contiguous,size_t byte_budget,bool pooled=false);
+    /* One physically contiguous block taken from the VM early (while memory is not yet fragmented) and cut into BOs afterwards: a BO from it is
+     * one span of the GPU's table instead of one per scattered page (int-137: 59474 spans for 332 MiB, the 65536 span capacity ran out,
+     * BoMap failed, the translator answered out of device memory and the compositor fell back to the CPU; each map also walked every span, 167 ms).
+     * allocate(..., pooled=true) uses the pool when one is reserved and has room, else the scattered path. Only the board calls this. */
+    static IOReturn reservePool(unsigned output_bits,size_t bytes);
+    static size_t poolBytes();
+    /* The pool's first physical byte (0 without a pool): its pages belong to pooled BOs alone. */
+    static uint64_t poolPhysical();
+    /* Number of physically contiguous chunks currently backing the BO pool (f221 multi-chunk pool). */
+    static uint32_t poolChunkCount();
+    /* Whether [physical, physical+bytes) overlaps any chunk of the BO pool. */
+    static bool overlapsPool(uint64_t physical,size_t bytes);
+    /* The whole pool write-combined once, for good: a pooled BO then takes no page-attribute change on allocation or release.
+     * Board only, after reservePool, when user BOs are write-combined. */
+    static IOReturn writeCombinePool();
+    /* Pins bytes at address in task (a user task's own pages) instead of allocating; prepare() wires them until release().
+     * There is no kernel mapping: the owner keeps its CPU mapping and does its own cache maintenance around GPU use, so
+     * publishForDevice/acquireDeviceWrites have nothing to do for this object. Spans and PA bounds are checked as for allocate. */
+    IOReturn importTask(void *task,uint64_t address,size_t bytes,unsigned output_bits,size_t byte_budget);
+    bool imported() const {return imported_!=nullptr;}
+    bool pooled() const {return pooled_;}
+    /* Adopts bytes at an existing physical address (the board's reserved GMU pool) instead of
+     * asking the VM: IODeviceMemory::withRange wraps the range and prepare() wires it, exactly the
+     * hand-off upstream sheng's GpuPowerProbe does over NativeAdrenoGmuContextPayloads. The pool is
+     * reserved from the kernel allocator (UEFI memory map / ADT reserved-memory), so the pages are
+     * here for good and never alias VM allocations. One contiguous span; the CPU mapping is kept. */
+    IOReturn adopt(uint64_t physical,size_t bytes,unsigned output_bits,size_t byte_budget);
+    /* An import of memory the owner maps read-only (the kernel could pin it for reading only): the GPU may read it, never write it. */
+    bool readOnly() const {return read_only_;}
+    /* After allocate(), before any device or client mapping: cleans and invalidates the pages and makes every CPU mapping of them
+     * write-combined, so publishForDevice/acquireDeviceWrites have nothing left to do. release() restores the default attribute. */
+    IOReturn makeWriteCombined();
+    bool writeCombined() const {return write_combined_;}
+    /* NativeAdrenoReassertWriteCombined over this object's pages; nothing for an object that is not write-combined, nor for one from the
+     * BO pool: XNU set scattered BOs' pages back to the default attribute (int-160: 123847 pages), never a pool page (int-161: none in
+     * 1280 submissions, while walking the pool's pages took 0.65 ms of each). The submissions' line audit still covers every object. */
+    IOReturn reassertWriteCombined(uint32_t *reset) const
+    {return write_combined_ && span_count_ && !pooled_?NativeAdrenoReassertWriteCombined(spans_,span_count_,reset):kIOReturnSuccess;}
+    bool backed() const {return descriptor_ || imported_ || pooled_;}
+    /* Refuses device references/quarantine; only clears ownership after real
+     * descriptor complete() succeeds. No automatic reset or resource recycling. */
+    IOReturn release();
+    IOReturn holdForDevice();
+    IOReturn retireAfterQuiescence();
+    void quarantine() {quarantined_=true;}
+    /* Requires real CPU/device exclusion and retained ownership. Before GPU
+     * writes, clean+invalidate; after genuine completion, invalidate only.
+     * CPU must not dirty these pages while the device owns access. */
+    /* A write-combined object is skipped unless include_write_combined: then its pages are maintained through the physical aperture,
+     * for a client whose view turned out to be cacheable after all (NativeAdrenoVm::distrustWriteCombined). */
+    IOReturn publishForDevice(size_t offset,size_t bytes,bool device_writes,bool include_write_combined=false);
+    IOReturn acquireDeviceWrites(size_t offset,size_t bytes);
+    bool quarantined() const {return quarantined_;}
+    uint32_t deviceReferences() const {return device_references_;}
+    size_t bytes() const {return bytes_;}
+    size_t spanCount() const {return span_count_;}
+    const NativeAdrenoPhysicalSpan *spans() const {return spans_;}
+    void *mapping() const {return mapping_;}
+    /* Borrowed descriptor, never release independently or expose table pools
+     * through clientMemoryForType. Sharing requires a separate owner/task ABI. */
+    IOBufferMemoryDescriptor *descriptor() const {return descriptor_;}
+};
+#endif

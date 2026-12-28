@@ -1,0 +1,10 @@
+# Copy to local.toml (gitignored) and adjust paths for your machine.
+# Never commit local.toml or unixnu.local.toml.
+
+[build]
+uefi = "/root/src/hakios-peridot/Mu-Silicium"
+# edk2 = "/path/to/Mu_Basecore"
+# ipsw = "/path/to/iPhone18,3_27.0.1_24A446_Restore.ipsw"
+# out = "/root/UniXNU-peridot-unified/out"
+jobs = 8
+target = "DEBUG"

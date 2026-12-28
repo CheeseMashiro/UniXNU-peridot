@@ -1,0 +1,62 @@
+# Local overrides and credentials
+local.toml
+unixnu.local.toml
+*.env
+.env
+
+# Build outputs, caches, and fetched feeds
+out/
+.cache/
+work/
+build/
+refer/
+socs/
+__pycache__/
+*.pyc
+*.pyo
+*.o
+*.a
+*.so
+*.dylib
+*.dtb
+
+# Disk images, kernels, firmware, and private Apple/vendor blobs
+*.img
+*.macho
+*.dmg
+*.ipsw
+*.ngpu
+*.bundle
+*.dbr
+*.aea
+*.im4p
+*.mbn
+*.elf
+*.mdt
+*.b[0-9][0-9]
+
+# Backups, temporary files, and logs
+*.bak
+*.bak[0-9]*
+*.f[0-9]*bak
+*.prevbak
+*.orig
+*.tmp
+*.log
+*.zip
+*.tar
+.DS_Store
+build_f*.py
+
+# Docs build artifacts
+docs/node_modules/
+docs/.vitepress/cache/
+docs/.vitepress/dist/
+
+# Compiled local binaries, HAL dumps, and firmware archives
+*.raw
+*.signed
+*.stripped
+*.efi
+*.tar.gz
+BTAudioHALPlugin.driver/

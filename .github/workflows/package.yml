@@ -1,0 +1,35 @@
+name: package
+
+on:
+  workflow_dispatch:
+    inputs:
+      os_profile:
+        description: "Target OS profile"
+        type: choice
+        options:
+          - ios-27.0.1-24A446-v57ap
+          - ios-27.0.1-24A446
+        default: ios-27.0.1-24A446-v57ap
+      page_size:
+        description: "CPU page size (4k is D17AP only)"
+        type: choice
+        options:
+          - 16k
+          - 4k
+        default: 16k
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate configs, patches, and dry-run matrix
+        run: |
+          python3 scripts/pre-push-check.py
+          bash scripts/package.sh --os "${{ inputs.os_profile }}" --page-size "${{ inputs.page_size }}" --dry-run

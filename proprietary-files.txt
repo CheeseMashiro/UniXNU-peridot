@@ -1,0 +1,25 @@
+# Declarative list of proprietary external inputs required for local builds.
+# NONE of these files are committed to this repository.
+
+# Apple iOS 27.0.1 (24A446) V57AP mainline donor (iPhone18,3)
+# Source: iPhone18,3_27.0.1_24A446_Restore.ipsw
+ipsw:043-70219-666.dmg
+ipsw:043-69319-711.dmg
+ipsw:kernelcache.release.v57
+ipsw:DeviceTree.v57ap.im4p
+ipsw:StaticTrustCache
+ipsw:Cryptex1,SystemTrustCache
+
+# Legacy Apple iOS 27.0.1 (24A446) D17AP donor (iPhone14,5) - 16K/4K backup targets
+# Source: iPhone14,5_27.0.1_24A446_Restore.ipsw
+
+# Qualcomm / Xiaomi peridot (SM8635) device firmware (extracted locally into .cache/firmware/)
+firmware:adsp
+firmware:modem
+firmware:wpss
+firmware:adreno735_gmu
+firmware:iris_vpu
+
+# Precompiled UEFI DXE binaries and extracted Apple HAL plugin (never committed to Git)
+firmware:uefi-dxe-binaries (scripts/firmware/Binaries/peridot.tar.gz)
+apple:BTAudioHALPlugin.driver

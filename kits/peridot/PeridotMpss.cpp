@@ -4780,7 +4780,7 @@ static void mpssThread(void *, wait_result_t) {
                     ? __atomic_load_n(&native_adreno_metal_diag.opens, __ATOMIC_RELAXED) : 0u;
                 uint32_t agxCl = (&native_adreno_metal_diag)
                     ? __atomic_load_n(&native_adreno_metal_diag.calls, __ATOMIC_RELAXED) : 0u;
-                if (agxOp >= 5u) {
+                if (agxOp >= 2u) {
                     if (!s->iccidCacheChecked471) {
                         scrubIccidCache471(s, true);
                     }

@@ -189,7 +189,7 @@ BUILDID_STRING = "peridot-unixnu"
 
 [payload]
 volume = "PERIDOTES"
-size_mib = 112
+size_mib = 124
 root_policies = "{tree}/build/sheng-source-storage/root-policies.bin"
 loader = "firmware"
 title = "peridot first boot: UniXNU"
@@ -267,6 +267,7 @@ kernel_args = [
   "sheng-smp=1",
   "armcpu-spi-ipi=1",
   "armcpu-self-ipi=1",
+  "armcpu-edge=1",
   "use_contiguous_hint=0",
 ]
 
@@ -297,7 +298,7 @@ os_patch_level = "2025-06"
 path = "/chosen"
 props = [
   { name = "linux,initrd-start", type = "x", value = "0xA8000000" },
-  { name = "linux,initrd-end", type = "x", value = "0xAF000000" },
+  { name = "linux,initrd-end", type = "x", value = "0xAFC00000" },
 ]
 
 [[bootimg.dtb_node]]

@@ -9,6 +9,9 @@ ipsw:kernelcache.release.v57
 ipsw:DeviceTree.v57ap.im4p
 ipsw:StaticTrustCache
 ipsw:Cryptex1,SystemTrustCache
+ipsw:043-69297-793.dmg
+ipsw:Cryptex1,AppTrustCache
+ipsw:BasebandFirmware
 
 # Legacy Apple iOS 27.0.1 (24A446) D17AP donor (iPhone14,5) - 16K/4K backup targets
 # Source: iPhone14,5_27.0.1_24A446_Restore.ipsw

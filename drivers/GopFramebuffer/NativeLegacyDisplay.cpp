@@ -1730,6 +1730,14 @@ public:
                     gAsyncRetired = false;
                     native_legacy_transfer_observed(kIOReturnSuccess,request,length);
                     native_legacy_async_copy[0] = native_legacy_async_copy[0] + 1;
+                    if (useDb && gDpuBufCount >= 3u) {
+                        unsigned asyncEarly = 1u;
+                        PE_parse_boot_argn("peridot-async-early-retire", &asyncEarly, sizeof(asyncEarly));
+                        if (asyncEarly == 1u && retireSwap(request, true)) {
+                            gAsyncRetired = true;
+                            native_legacy_async_copy[2] = native_legacy_async_copy[2] + 1;
+                        }
+                    }
                     return;
                 }
             }

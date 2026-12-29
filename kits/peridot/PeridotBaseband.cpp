@@ -452,6 +452,7 @@ struct BbBridgeState {
     uint32_t qmuxRxLogCnt;
     uint32_t latePublished;
     int      earlyCcPid;
+    int      earlyAbmPid;
 
     // F431: NAS (svc=3) 2-port QRTR multiplexer state (all zero-initialized via bzero)
     IOLock    *nasRxLock;
@@ -1724,7 +1725,8 @@ public:
         setProperty("IOClass", "AppleBaseband");
         setProperty("IOUserClientClass", "AppleBasebandUserClient");
         setProperty("NativeSandboxGrantProcess", "*");
-        registerService();
+        // Phase 3C-3d: registerService() deferred to peridot_baseband_publish_pci() so
+        // AppleBaseband + ApplePPM + PCIControl + qmux1/2 publish atomically with latePublished=1.
         return true;
     }
 };
@@ -1940,6 +1942,10 @@ public:
             if (st->logFn && n <= 64u) {
                 st->logFn("[bb-ctrl] AppleBasebandUserClient opened #%u by [%s:%d]\n",
                           n, pn[0] ? pn : "?", pid);
+            }
+            if (!__atomic_load_n(&st->latePublished, __ATOMIC_ACQUIRE) &&
+                strncmp(pn, "abm-helper", 10) == 0 && pid > 1) {
+                __atomic_store_n(&st->earlyAbmPid, pid, __ATOMIC_RELEASE);
             }
             armCommCenterFakeBootForTask(clientTask, pn, pid, st);
         }
@@ -4031,6 +4037,10 @@ extern "C" int peridot_baseband_publish_pci(void) {
     }
 
     if (st->ppmSvc && st->pciCtrlSvc && st->pciIfSvc[0] && st->pciIfSvc[1]) {
+        if (st->abSvc) {
+            st->abSvc->registerService();
+            if (st->logFn) st->logFn("[bb] F429 Registered AppleBaseband atomically with PCIControl + qmux1/2\n");
+        }
         int ccPid = __atomic_exchange_n(&st->earlyCcPid, 0, __ATOMIC_ACQ_REL);
         if (ccPid > 1) {
             char pn[32]; bzero(pn, sizeof(pn));
@@ -4039,6 +4049,17 @@ extern "C" int peridot_baseband_publish_pci(void) {
                 proc_signal(ccPid, 15);
                 if (st->logFn) {
                     st->logFn("[bb] F429 nudged early CommCenter[%d] via SIGTERM -> respawn for F427+F444+qmux1/2\n", ccPid);
+                }
+            }
+        }
+        int abmPid = __atomic_exchange_n(&st->earlyAbmPid, 0, __ATOMIC_ACQ_REL);
+        if (abmPid > 1) {
+            char pn[32]; bzero(pn, sizeof(pn));
+            proc_name(abmPid, pn, (int)sizeof(pn));
+            if (strncmp(pn, "abm-helper", 10) == 0) {
+                proc_signal(abmPid, 15);
+                if (st->logFn) {
+                    st->logFn("[bb] F429 nudged early abm-helper[%d] via SIGTERM\n", abmPid);
                 }
             }
         }
@@ -4976,8 +4997,14 @@ extern "C" void    *peridot_k_get_task_map_reference(void *task)     __asm__("_g
 extern "C" int      peridot_k_vm_map_read_user(void *map, uint64_t src, void *dst, uint64_t sz) __asm__("_vm_map_read_user");
 extern "C" void     peridot_k_vm_map_deallocate(void *map)           __asm__("_vm_map_deallocate");
 
+#if defined(__ARM_AMP__) && __ARM_AMP__
+constexpr uintptr_t kPeridotAmpThreadOff = 0x8u;
+#else
+constexpr uintptr_t kPeridotAmpThreadOff = 0x0u;
+#endif
+
 static uintptr_t peridot_auth_upcb_safe(uintptr_t th) {
-    uintptr_t slot = th + 0x108u;
+    uintptr_t slot = th + 0x108u + kPeridotAmpThreadOff;
     uint64_t raw = *reinterpret_cast<const uint64_t *>(slot);
     if (raw == 0u) return 0u;
     uint64_t salt = (static_cast<uint64_t>(slot) & 0x0000ffffffffffffULL) | (0x1e91ULL << 48);
@@ -5012,9 +5039,9 @@ static uint32_t peridot_sample_task_all_bt(void *task_ptr, PeridotBtThr *out, ui
 
     while (th != 0u && th != head_addr && (th >> 48) == 0xffffu && seen < 64u && n < max_thr) {
         int prev_ie = peridot_k_ml_set_interrupts_enabled(0);
-        if (peridot_k_lck_spin_try_lock(reinterpret_cast<void *>(th + 0x98u))) {
-            uint32_t st = *reinterpret_cast<const uint32_t *>(th + 0x1f0u);
-            int16_t pri = *reinterpret_cast<const int16_t *>(th + 0x20cu);
+        if (peridot_k_lck_spin_try_lock(reinterpret_cast<void *>(th + 0x98u + kPeridotAmpThreadOff))) {
+            uint32_t st = *reinterpret_cast<const uint32_t *>(th + 0x1f0u + kPeridotAmpThreadOff);
+            int16_t pri = *reinterpret_cast<const int16_t *>(th + 0x20cu + kPeridotAmpThreadOff);
             PeridotBtThr *dst = &out[n++];
             dst->state = st;
             dst->pri = static_cast<uint32_t>(static_cast<int32_t>(pri));
@@ -5038,10 +5065,10 @@ static uint32_t peridot_sample_task_all_bt(void *task_ptr, PeridotBtThr *out, ui
                 dst->lr = 0u;
                 dst->fp = 0u;
             }
-            peridot_k_lck_spin_unlock(reinterpret_cast<void *>(th + 0x98u));
+            peridot_k_lck_spin_unlock(reinterpret_cast<void *>(th + 0x98u + kPeridotAmpThreadOff));
         }
         peridot_k_ml_set_interrupts_enabled(prev_ie);
-        th = *reinterpret_cast<const uintptr_t *>(th + 0x400u);
+        th = *reinterpret_cast<const uintptr_t *>(th + 0x400u + kPeridotAmpThreadOff);
         seen++;
     }
 
@@ -5112,7 +5139,7 @@ static void sampleCallerBt463(void *task_ptr, FirstResetSnap463 &dst) {
     while (th != 0u && th != head_addr && (th >> 48) == 0xffffu && seen < 64u) {
         if (th == self_th) {
             int prev_ie = peridot_k_ml_set_interrupts_enabled(0);
-            if (peridot_k_lck_spin_try_lock(reinterpret_cast<void *>(th + 0x98u))) {
+            if (peridot_k_lck_spin_try_lock(reinterpret_cast<void *>(th + 0x98u + kPeridotAmpThreadOff))) {
                 uintptr_t upcb = peridot_auth_upcb_safe(th);
                 if (upcb != 0u) {
                     uint32_t flavor = *reinterpret_cast<const uint32_t *>(upcb);
@@ -5127,12 +5154,12 @@ static void sampleCallerBt463(void *task_ptr, FirstResetSnap463 &dst) {
                     }
                     matched = true;
                 }
-                peridot_k_lck_spin_unlock(reinterpret_cast<void *>(th + 0x98u));
+                peridot_k_lck_spin_unlock(reinterpret_cast<void *>(th + 0x98u + kPeridotAmpThreadOff));
             }
             peridot_k_ml_set_interrupts_enabled(prev_ie);
             break;
         }
-        th = *reinterpret_cast<const uintptr_t *>(th + 0x400u);
+        th = *reinterpret_cast<const uintptr_t *>(th + 0x400u + kPeridotAmpThreadOff);
         seen++;
     }
     peridot_k_lck_mtx_unlock(task_ptr);

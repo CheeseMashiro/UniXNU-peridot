@@ -134,7 +134,7 @@ extern volatile uint32_t native_adreno_pool_stats[8];
 static volatile uint32_t g_gpu_irq_seq = 0;
 static volatile uint32_t g_gpu_irq_empty_streak = 0;
 static bool g_gpu_irq_attached = false;
-static uint32_t g_gpu_pause_us = 8000u; /* f226: was 2000us; f225 avg GPU_WAIT 3.14ms caused 405/435 spurious timeouts; IRQ wakes immediately */
+static uint32_t g_gpu_pause_us = 8000u; /* phase3c5: restored 8000u matching smooth D17AP f529 (race closed) */
 
 static volatile uint32_t g_peridot_gpu_ran = 0;
 
@@ -301,30 +301,37 @@ static void peridot_gpu_irq(void *ctx) {
     thread_wakeup_prim(const_cast<uint32_t *>(&g_gpu_irq_seq), 0 /*FALSE*/, 0 /*THREAD_AWAKENED*/);
 }
 
-static int ring_idle_us(void *) {
+extern "C" uint32_t peridot_gpu_irq_seq_snap(void) {
+    return __atomic_load_n(&g_gpu_irq_seq, __ATOMIC_ACQUIRE);
+}
+
+extern "C" int peridot_gpu_idle_wait(uint32_t seen_seq, uint32_t want_fence) {
+    auto done = [&]() -> bool {
+        if (__atomic_load_n(&g_gpu_irq_seq, __ATOMIC_ACQUIRE) != seen_seq) return true;
+        if (want_fence != 0u && g_state != nullptr &&
+            static_cast<int32_t>(g_state->gpu_ring.readHardwareRetired() - want_fence) >= 0) {
+            return true;
+        }
+        return false;
+    };
+    if (done()) return 0;
     if (ml_get_interrupts_enabled() &&
         !ml_at_interrupt_context() &&
         get_preemption_level() == 0) {
         __atomic_fetch_add(&native_gpu_idle_stats[0], 1u, __ATOMIC_RELAXED);
-        /* f220: the caller polls the fence, then calls us. The GPU retires the
-         * fence and raises SPI 300 in that gap, so the wakeup lands before
-         * assert_wait_timeout() and we then slept the whole pause (device log
-         * f219: tmo=1534 of sleep=2674). Burn a short grace spin on the IRQ
-         * sequence first: if the interrupt already arrived, return at once and
-         * let NativeAdrenoRing::wait() re-read the fence. */
-        const uint32_t seen = g_gpu_irq_seq;
-        for (unsigned spin = 0; spin < 4u; ++spin) {
-            if (g_gpu_irq_seq != seen) {
+        for (unsigned spin = 0; spin < 2u; ++spin) {
+            if (done()) {
                 __atomic_fetch_add(&native_gpu_idle_stats[4], 1u, __ATOMIC_RELAXED);
                 return 0;
             }
-            IODelay(20);
+            IODelay(10);
             __atomic_fetch_add(&native_gpu_idle_stats[5], 1u, __ATOMIC_RELAXED);
         }
-        /* THREAD_UNINT = 0, NSEC_PER_USEC = 1000, THREAD_TIMED_OUT = 1.
-         * Sleep on GPU IRQ wake (g_gpu_pause_us), or yield 250us if IRQ detached. */
         uint32_t wait_us = g_gpu_irq_attached ? g_gpu_pause_us : 250u;
         (void)assert_wait_timeout(const_cast<uint32_t *>(&g_gpu_irq_seq), 0, wait_us, 1000u);
+        if (done()) {
+            thread_wakeup_prim(const_cast<uint32_t *>(&g_gpu_irq_seq), 0 /*FALSE*/, 0 /*THREAD_AWAKENED*/);
+        }
         int wr = thread_block(nullptr);
         if (wr == 1) {
             __atomic_fetch_add(&native_gpu_idle_stats[2], 1u, __ATOMIC_RELAXED);
@@ -334,6 +341,12 @@ static int ring_idle_us(void *) {
     __atomic_fetch_add(&native_gpu_idle_stats[1], 1u, __ATOMIC_RELAXED);
     IODelay(20);
     return 0;
+}
+
+static int ring_idle_us(void *) {
+    const uint32_t seen = __atomic_load_n(&g_gpu_irq_seq, __ATOMIC_ACQUIRE);
+    const uint32_t last = g_state ? g_state->gpu_ring.lastSubmitted() : 0u;
+    return peridot_gpu_idle_wait(seen, last);
 }
 static int hfi_wait_100us(void *) {
     IODelay(100);
@@ -734,7 +747,7 @@ static constexpr uint32_t kStockHispeedKHz[3]  = { 1113600u, 1190400u, 1459200u 
 static constexpr uint32_t kStockHighKHz[3]     = { 1593600u, 1900800u, 2112000u };
 static constexpr uint32_t kStockFmaxCapKHz[3]  = { 2016000u, 2611200u, 2803200u };
 static constexpr uint32_t kStockPwrKeyKHz[3]   = { 1804800u, 2572800u, 2457600u };
-static constexpr uint32_t kStockInputBoost[3]  = { 1113600u, 1190400u,  633600u };
+static constexpr uint32_t kStockInputBoost[3]  = { 1593600u, 1900800u, 2112000u };
 
 static volatile uint32_t g_pm_enabled = 1u;
 static volatile uint32_t g_pm_gpu_enabled = 1u;
@@ -1034,7 +1047,7 @@ static void pm_worker_thread(void *, wait_result_t) {
             if (tseq != lastTouchSeq || (&native_touch_count && native_touch_count > 0u)) {
                 lastTouchSeq = tseq;
                 __atomic_store_n(&g_pm_last_act_ms, now, __ATOMIC_RELEASE);
-                __atomic_store_n(&g_pm_touch_boost_until, now + 160ULL, __ATOMIC_RELEASE);
+                __atomic_store_n(&g_pm_touch_boost_until, now + 450ULL, __ATOMIC_RELEASE);
             }
         }
         bool gpuBusy = false;
@@ -1189,6 +1202,7 @@ static void pm_worker_thread(void *, wait_result_t) {
             uint32_t tgtKHz[3];
             for (unsigned d = 0u; d < 3u; ++d) {
                 uint32_t f = sched_pick_cluster_khz(d, util[d]);
+                if (d == 2u && (util[1] >= 40u || gpuSubPerSec >= 15u) && f < kStockHispeedKHz[2]) f = kStockHispeedKHz[2];
                 if (a520High && d >= 1u && f < kStockHighKHz[d]) f = kStockHighKHz[d];
                 if (btAudioActive && d >= 1u) {
                     /* PERIDOT_F362_BT_SWEETSPOT: efficient A720(1900MHz) & X4(2112MHz) RT floor without 87C L3 Heavy thermal cliff */
@@ -1207,8 +1221,8 @@ static void pm_worker_thread(void *, wait_result_t) {
             if (util[1] > maxU) maxU = util[1];
             if (util[2] > maxU) maxU = util[2];
             uint32_t l3Tgt = (maxU >= 65u || orientBoost) ? 1593600u :
-                             (maxU >= 40u || pwrKeyBoost || btAudioActive) ? 1209600u :
-                             (maxU >= 20u || touchBoost)  ?  806400u : 403200u;
+                             (maxU >= 40u || pwrKeyBoost || btAudioActive || touchBoost) ? 1209600u :
+                             (maxU >= 20u)  ?  806400u : 403200u;
             if (l3Tgt > th.l3_cap_khz) l3Tgt = th.l3_cap_khz;
             epss_vote_l3_khz(l3Tgt, false);
 
@@ -1234,7 +1248,8 @@ static void pm_worker_thread(void *, wait_result_t) {
             }
         }
 
-        const uint32_t sleepMs = (dispOff && __atomic_load_n(&g_pm_state, __ATOMIC_ACQUIRE) == kPmStandby) ? 1000u : 100u;
+        const bool activeBurst = !dispOff && (now < __atomic_load_n(&g_pm_touch_boost_until, __ATOMIC_ACQUIRE) || now < __atomic_load_n(&g_pm_pwrkey_boost_until, __ATOMIC_ACQUIRE) || now < __atomic_load_n(&g_pm_orient_boost_until, __ATOMIC_ACQUIRE) || gpuBusy || gpuSubPerSec > 0u);
+        const uint32_t sleepMs = (dispOff && __atomic_load_n(&g_pm_state, __ATOMIC_ACQUIRE) == kPmStandby) ? 1000u : (activeBurst ? 50u : 100u);
         if (__atomic_load_n(&g_pm_wake_seq, __ATOMIC_ACQUIRE) == seenWake) {
             (void)assert_wait_timeout(const_cast<uint32_t *>(&g_pm_wake_seq), 0, sleepMs, 1000000u);
             if (__atomic_load_n(&g_pm_wake_seq, __ATOMIC_ACQUIRE) == seenWake) {
@@ -1369,12 +1384,27 @@ extern "C" void peridot_power_note_touch_activity(void) {
     if (!__atomic_load_n(&g_pm_enabled, __ATOMIC_ACQUIRE)) return;
     const uint64_t now = pm_now_ms();
     __atomic_store_n(&g_pm_last_act_ms, now, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_pm_touch_boost_until, now + 160ULL, __ATOMIC_RELEASE);
-    /* Stock Peridot input_boost: raise Silver/Gold to hispeed floor (1113/1190 MHz) without pegging 2.9GHz */
-    if (g_epss_dom[0].votedKHz < kStockInputBoost[0] || g_epss_dom[1].votedKHz < kStockInputBoost[1]) {
+    __atomic_store_n(&g_pm_touch_boost_until, now + 450ULL, __ATOMIC_RELEASE);
+    /* Instant thermal-capped input_boost across A520/A720/X4 + L3 */
+    PeridotThermalSnapshot th{};
+    bool hasTh = (peridot_thermal_get_snapshot != nullptr) && (peridot_thermal_get_snapshot(&th) != 0);
+    uint32_t t0 = kStockInputBoost[0];
+    uint32_t t1 = kStockInputBoost[1];
+    uint32_t t2 = kStockInputBoost[2];
+    uint32_t tl3 = 1209600u;
+    if (hasTh) {
+        if (t0 > th.cpu_cap_khz[0]) t0 = th.cpu_cap_khz[0];
+        if (t1 > th.cpu_cap_khz[1]) t1 = th.cpu_cap_khz[1];
+        if (t2 > th.cpu_cap_khz[2]) t2 = th.cpu_cap_khz[2];
+        if (tl3 > th.l3_cap_khz)    tl3 = th.l3_cap_khz;
+    }
+    if (g_epss_dom[0].votedKHz < t0 || g_epss_dom[1].votedKHz < t1 ||
+        g_epss_dom[2].votedKHz < t2 || g_epss_l3.votedKHz < tl3) {
         __atomic_fetch_add(&peridot_pm_stats[8], 1u, __ATOMIC_RELAXED);
-        if (g_epss_dom[0].votedKHz < kStockInputBoost[0]) epss_vote_domain_khz(0u, kStockInputBoost[0], false);
-        if (g_epss_dom[1].votedKHz < kStockInputBoost[1]) epss_vote_domain_khz(1u, kStockInputBoost[1], false);
+        if (g_epss_dom[0].votedKHz < t0) epss_vote_domain_khz(0u, t0, false);
+        if (g_epss_dom[1].votedKHz < t1) epss_vote_domain_khz(1u, t1, false);
+        if (g_epss_dom[2].votedKHz < t2) epss_vote_domain_khz(2u, t2, false);
+        if (g_epss_l3.votedKHz < tl3)    epss_vote_l3_khz(tl3, false);
         pm_wake_worker();
     }
 }

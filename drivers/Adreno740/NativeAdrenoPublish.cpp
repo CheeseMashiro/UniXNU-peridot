@@ -78,6 +78,8 @@ void nativeAdrenoMailboxPoller(void *,wait_result_t);
 /* PERIDOT_F294_STANDBY_POWER: lock-free GPU submit boost hook */
 extern "C" void peridot_power_note_gpu_submit(void) __attribute__((weak_import));
 extern "C" void peridot_power_prepare_gpu_submit(void) __attribute__((weak_import));
+extern "C" uint32_t peridot_gpu_irq_seq_snap(void) __attribute__((weak_import));
+extern "C" int peridot_gpu_idle_wait(uint32_t seen_seq, uint32_t want_fence) __attribute__((weak_import));
 static IOReturn runCore(AGXDeviceUserClient *,uint32_t method,const void *input,size_t input_size,void *output,size_t output_size);
 
 /* The two sandbox gates IOServiceOpen applies after newUserClient (XNU IOUserClient.cpp is_io_service_open_extended): the MACF open check on
@@ -492,13 +494,18 @@ static IOReturn runCore(AGXDeviceUserClient *connection,uint32_t method,const vo
         uint64_t waited=0;
         for(;;) {
             /* The connection's own core while it is live; a close that ran between two polls ends the wait. */
+            const uint32_t irq_seq=(&peridot_gpu_irq_seq_snap)?peridot_gpu_irq_seq_snap():0u;
             IOLockLock(g.lock);
             status=connection->live_?connection->core_->dispatch(method,&poll,sizeof(poll),output,output_size,&g.clock):kIOReturnNotReady;
             IOLockUnlock(g.lock);
             waited=g.clock.now_us(g.clock.cookie)-began;
             if(status!=kIOReturnTimeout || waited>=timeout_us)break;
             native_adreno_wait_outer[2]=native_adreno_wait_outer[2]+1;
-            if(!g.clock.idle || g.clock.idle(g.clock.cookie))break;
+            if(&peridot_gpu_idle_wait) {
+                if(peridot_gpu_idle_wait(irq_seq,static_cast<uint32_t>(poll.fence)))break;
+            } else if(!g.clock.idle || g.clock.idle(g.clock.cookie)) {
+                break;
+            }
         }
         native_adreno_wait_outer[0]=native_adreno_wait_outer[0]+1;native_adreno_wait_outer[1]=native_adreno_wait_outer[1]+waited;
         if(waited>native_adreno_wait_outer[3])native_adreno_wait_outer[3]=waited;

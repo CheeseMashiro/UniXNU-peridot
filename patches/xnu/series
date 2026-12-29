@@ -29,3 +29,7 @@ peridot-arm64-16k-pages.patch
 
 # Phase 2H: apply /chosen/text-fixups on f75 vm_fault cs-bypass path (no-op when tf_parsed==0)
 peridot-v57ap-vm-fault-text-fixup.patch
+
+# Phase 3C: APFS VNOP_CREATE dataprotect class emulation, Preferences vmm-hide,
+# and SM8635 __ARM_AMP__=1 Edge clutch scheduler topology support
+peridot-phase3c-vfs-vmm-amp-edge.patch

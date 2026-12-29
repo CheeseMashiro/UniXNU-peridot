@@ -17,7 +17,7 @@ UniXNU repository layout (`https://unixnu.com/zh/contributing/repository`).
 
 | Target | `--os` | `--page-size` | Defconfig | Status |
 | --- | --- | --- | --- | --- |
-| **V57AP 16 KiB** (default mainline) | `ios-27.0.1-24A446-v57ap` | `16k` | `configs/peridot_defconfig` | Phase 1-3A verified; Phase 3B pending test |
+| **V57AP 16 KiB** (default mainline) | `ios-27.0.1-24A446-v57ap` | `16k` | `configs/peridot_defconfig` | Phase 1-3C-6 hardware verified (AMP Edge, 120Hz, audio, Telecom cellular, Safari video & 120Hz) |
 | D17AP 16 KiB (legacy) | `ios-27.0.1-24A446` | `16k` | `configs/peridot_d17ap_16k_defconfig` | Frozen baseline (read-only ref repo) |
 | D17AP 4 KiB (backup) | `ios-27.0.1-24A446` | `4k` | `configs/peridot_d17ap_4k_defconfig` | Frozen backup (read-only ref repo) |
 

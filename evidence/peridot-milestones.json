@@ -1,7 +1,7 @@
 {
   "device": "peridot",
   "soc": "SM8635",
-  "updated": "2026-12-28",
+  "updated": "2026-12-29",
   "targets": {
     "v57ap-16k": {
       "os_profile": "ios-27.0.1-24A446-v57ap",
@@ -26,17 +26,38 @@
           "highlights": [
             "Clean 51-entry NGPU (f530 Metal + native 16K PeridotAudio.driver)",
             "Speaker & keyboard click audio PASS (PeridotAudio:HAL-f282)",
-            "Settings app opens cleanly (white screen fixed)"
+            "Settings app initial open verified"
           ]
         },
         {
-          "phase": "Phase 3B",
-          "status": "built-pending-hardware-test",
+          "phase": "Phase 3B-3C-3d (Cellular & Baseband)",
+          "capture": "20261229-075838-065",
+          "status": "hardware-verified",
           "highlights": [
-            "PeridotBaseband.cpp runtime V57AP mav25 / D17AP mav21 + F429 earlyCcPid SIGTERM nudge",
-            "PeridotBaseband.o __DATA,__data == 0 B"
+            "Deferred atomic F429 AppleBaseband + ApplePPM + PCIControl + qmux1/2 registration with earlyCcPid & earlyAbmPid SIGTERM nudges",
+            "PeridotMpss agxOp>=2 ICCID cache check eliminates boot Cellular Issue alert",
+            "China Telecom LTE/5G registration & mobile data verified (MPSS-f459: stg=14 plmn=460-11 ip=10.22.32.45 dds=1)"
+          ]
+        },
+        {
+          "phase": "Phase 3C-1..3C-6 (AMP Edge, Smoothness, Iris Video & Cryptex1,App Safari)",
+          "capture": "20261229-075838-065",
+          "status": "hardware-verified",
+          "highlights": [
+            "SM8635 __ARM_AMP__=1 + armcpu-edge=1 Edge clutch scheduler active across E (cpu0-2) and P (cpu3-7) clusters",
+            "APFS VNOP_CREATE va_dataprotect_class emulation + Preferences vmm-hide + dasd enabled; daemon storm cut (wifid 115,076 -> 782 lines, soc=39.8C, BATT_PWR=-794mW)",
+            "GPU IRQ race fixed (GPU_IRQ: sleep=1879 tmo=0), 3-buffer DPU_DB async early-retire (DISP_ASYNC: early=1147/1147), persistent /private/var/ngpu/air-cache (AIR_CACHE: stage=4 st=0 pin=1 ng=235/420)",
+            "PeridotIris deferred flushSfrAndDebug + HFI_CMD_DRAIN Annex-B IDR reseed (kIrisReseedTs) + quiet dbgLvl=0x18: Safari H.264 web video starts cleanly with zero grey flash",
+            "V57AP Cryptex1,AppOS (1,155 files under preboot/Cryptexes/App/*) + 34/34 AppTrustCache entries staged (ADDON: f=1206 wr=1155 sm=202 fl=0): Settings -> Apps -> Safari loads and Safari 120Hz toggle verified"
           ]
         }
+      ],
+      "open_items": [
+        "Home screen widgets (Chronod/WidgetRenderer sig=5 trap)",
+        "V57AP userspace Bluetooth (bluetoothd / QcaBluetooth adaptation)",
+        "Screen rotation half-frame transition",
+        "HEVC (H.265) hardware video decode in PeridotIris",
+        "Shrink V57AP bring-up image (126.25 MiB fastboot boot only) to <=96.00 MiB flashable boot_a"
       ]
     },
     "d17ap-16k": {

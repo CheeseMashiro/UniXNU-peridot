@@ -6,7 +6,7 @@ on a single `main` branch.
 
 | Target | OS Profile | Page Size | Defconfig | Status |
 | --- | --- | --- | --- | --- |
-| **V57AP 16 KiB** (mainline) | `ios-27.0.1-24A446-v57ap` | 16 KiB | `configs/peridot_defconfig` | Phase 1-3A hardware verified; Phase 3B built |
+| **V57AP 16 KiB** (mainline) | `ios-27.0.1-24A446-v57ap` | 16 KiB | `configs/peridot_defconfig` | Phase 1-3C-6 hardware verified |
 | D17AP 16 KiB (legacy) | `ios-27.0.1-24A446` | 16 KiB | `configs/peridot_d17ap_16k_defconfig` | Frozen baseline |
 | D17AP 4 KiB (backup) | `ios-27.0.1-24A446` | 4 KiB | `configs/peridot_d17ap_4k_defconfig` | Frozen backup |
 
@@ -14,7 +14,8 @@ on a single `main` branch.
 
 - **Phase 1-2H (`172011-959`)**: 8/8 cores native 16 KiB (`curTG0=16K curTG1=16K`), `vm_fault.c` `f75` text-fixups active (`tf_parsed=14`, `SpringBoard` crashes=0), native 120 Hz DFPS, Metal `36/36`, Wi-Fi working.
 - **Phase 3A (`181037-812`)**: Clean 51-entry NGPU (`f530` Metal + native 16 KiB `PeridotAudio.driver`), speaker and keyboard click audio working, Settings opens cleanly.
-- **Phase 3B (pending test)**: Runtime `mav25`/`mav21` selection and `F429` early `CommCenter` `SIGTERM` nudge in `kits/peridot/PeridotBaseband.cpp`.
+- **Phase 3B–3C-6 (`20261229-075838-065`)**: China Telecom `460-11` cellular data online (boot alert resolved), SM8635 `__ARM_AMP__=1` + `armcpu-edge=1` Edge scheduling (`soc=39.8°C`, `-794 mW`), GPU IRQ race fix (`tmo=0`) + 3-buffer `DPU_DB` async early-retire + persistent `/private/var/ngpu/air-cache`, `PeridotIris` IDR reseed (clean Safari H.264 video startup without grey flash), and `Cryptex1,AppOS` staging (`Settings -> Apps -> Safari` & Safari 120 Hz enabled).
+- **Open items**: Home screen widgets (`sig=5`), V57AP userspace Bluetooth (`bluetoothd`), rotation half-frame transition, HEVC (`H.265`) decode, and `<= 96.00 MiB` `boot_a` image shrink.
 
 ## Workflow
 

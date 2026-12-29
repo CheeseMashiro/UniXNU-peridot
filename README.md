@@ -12,7 +12,7 @@ Official porting record: [porting.toml](porting.toml) ([UniXNU porting records g
 
 | Target | OS Profile (`--os`) | Page Size (`--page-size`) | Defconfig | Role |
 | --- | --- | --- | --- | --- |
-| **V57AP 16 KiB** | `ios-27.0.1-24A446-v57ap` | `16k` | `configs/peridot_defconfig` | Default mainline (iPhone 17 donor, native 120 Hz DFPS, `mav25`) |
+| **V57AP 16 KiB** | `ios-27.0.1-24A446-v57ap` | `16k` | `configs/peridot_defconfig` | Default mainline — Phase 1–3C-6 hardware verified (iPhone 17 donor, AMP Edge, 120 Hz DFPS, `mav25` cellular, audio, Safari H.264 & 120 Hz) |
 | D17AP 16 KiB | `ios-27.0.1-24A446` | `16k` | `configs/peridot_d17ap_16k_defconfig` | Legacy 16 KiB target (iPhone 13 donor, `mav21`) |
 | D17AP 4 KiB | `ios-27.0.1-24A446` | `4k` | `configs/peridot_d17ap_4k_defconfig` | Legacy 4 KiB backup target (iPhone 13 donor, `mav21`) |
 
@@ -72,11 +72,14 @@ UniXNU-peridot/
    ```
 4. **Commit conventions**: Use `feat(<area>)`, `fix(<area>)`, `docs`, `build(<area>)`, `chore`.
 
-## Unified Source Changes
+## Unified Source Changes & Verified Status (V57AP 16 KiB)
 
-- **XNU patches**: Extracted cleanly from live trees into `patches/xnu/peridot-f225-f528-bringup.patch`, `patches/xnu/peridot-arm64-16k-pages.patch` (`CONFIG_XNU_ARM64_16K_PAGES`), `patches/xnu/peridot-v57ap-vm-fault-text-fixup.patch`, and `patches/xnu/peridot-v57ap-shared-region-8g.patch` (V57AP OS profile only).
-- **Baseband (`kits/peridot/PeridotBaseband.cpp`)**: Detects `/product` `unique-model` at runtime (`V57AP` -> `mav25` + `coachz-baseband=1` + `num-sim-slots=2`, else `D17AP` -> `mav21`), preserving `(__DATA, __data) == 0 B`.
-- **Historical cleanup**: Legacy `build_f*.py` scripts, `*.f*bak` files, and nested submodule `.git` pointers are excluded from this repository.
+- **XNU patches**: Ordered clean patches under `patches/xnu/` (`peridot-f225-f528-bringup.patch`, `peridot-arm64-16k-pages.patch` toggling 4K/16K via `CONFIG_XNU_ARM64_16K_PAGES`, `peridot-v57ap-vm-fault-text-fixup.patch`, `peridot-v57ap-shared-region-8g.patch` for V57AP only, and `peridot-phase3c-vfs-vmm-amp-edge.patch` for APFS `VNOP_CREATE` dataprotect class emulation, `Preferences` `vmm-hide`, and `__ARM_AMP__=1` Edge clutch scheduling).
+- **AMP Edge, Display & GPU Smoothness**: `dts/peridot.dts` classifies A520 (`E`) and A720/X4 (`P`) clusters under `armcpu-edge=1`; `NativeAdrenoPublish.cpp` + `PeridotGpuProbe.cpp` close the GPU IRQ sleep wakeup race (`tmo=0`) with thermal-capped 450 ms 3-cluster+L3 touch boost; `NativeLegacyDisplay.cpp` enables 3-buffer `DPU_DB` async early-retire at 120 Hz (`soc=39.8°C`, `-794 mW` idle).
+- **Cellular (`PeridotBaseband.cpp`, `PeridotMpss.cpp`)**: Preserves runtime `V57AP` (`mav25`) / `D17AP` (`mav21`) selection and `(__DATA, __data) == 0 B`, adds deferred atomic `F429` `AppleBaseband` registration + `earlyCcPid`/`earlyAbmPid` `SIGTERM` nudges + conditional `__ARM_AMP__` thread offsets, and verifies China Telecom `460-11` mobile data with zero boot alert banners.
+- **Iris Hardware Video & `Cryptex1,AppOS` Safari**: `PeridotIris.cpp` defers `flushSfrAndDebug` out of ISR and reseeds cached Annex-B IDR frames across `HFI_CMD_DRAIN` (eliminating Safari H.264 startup grey flash); `profile.toml` & `proprietary-files.txt` declare `Cryptex1,AppOS` (`043-69297-793.dmg`) + `Cryptex1,AppTrustCache` pins so `Settings -> Apps -> Safari` and Safari 120 Hz work cleanly.
+- **Open items (not yet complete)**: Home screen widgets (`sig=5`), V57AP userspace Bluetooth (`bluetoothd` suppressed in `lite_jobs`), screen rotation half-frame transition, HEVC (`H.265`) decode, and shrinking the `126.25 MiB` `fastboot boot` bring-up image to `<= 96.00 MiB` `boot_a`.
+- **Zero-binary policy**: Zero locally compiled objects, Mach-O/ELF/PE executables, archives, disk images, `build_f*.py` scripts, `*.f*bak` backups, or proprietary Apple/vendor blobs are stored in Git.
 
 ## Upstream Repositories & Acknowledgments
 

@@ -12,7 +12,7 @@ English documentation: [README.md](README.md).
 
 | 目标 | OS Profile (`--os`) | 页大小 (`--page-size`) | Defconfig | 定位与状态 |
 | --- | --- | --- | --- | --- |
-| **V57AP 16 KiB** | `ios-27.0.1-24A446-v57ap` | `16k` | `configs/peridot_defconfig` | 默认主线 — Phase 1–3C-6 已实机验收（iPhone 17 donor、AMP Edge 异构调度、120Hz DFPS、电信蜂窝上网、音频、Safari 视频起播与 120Hz） |
+| **V57AP 16 KiB** | `ios-27.0.1-24A446-v57ap` | `16k` | `configs/peridot_defconfig` | 默认主线 — Phase 1–3C-15 已实机验收（iPhone 17 donor、AMP Edge、120Hz DFPS、电信蜂窝、Type-0 蓝牙与空间音频、完整 10 GiB 内存、4K60 HEVC/VP9 硬解、512 帧外放缓冲；92.26 MiB `boot_a` 预刷 PASS 且已刷入，待确认冷启动） |
 | D17AP 16 KiB | `ios-27.0.1-24A446` | `16k` | `configs/peridot_d17ap_16k_defconfig` | 历史 16 KiB 目标（iPhone 13 donor、`mav21`） |
 | D17AP 4 KiB | `ios-27.0.1-24A446` | `4k` | `configs/peridot_d17ap_4k_defconfig` | 历史 4 KiB 备份目标（iPhone 13 donor、`mav21`） |
 
@@ -74,16 +74,19 @@ UniXNU-peridot/
 
 ## 关键统一改动、实机状态与红线
 
-- **XNU 补丁固化**：所有内核改动均抽离为有序补丁并通过 V57AP（86/86）与 D17AP（84/84）全新克隆 round-trip 验证：
+- **XNU 补丁固化**：所有内核改动均抽离为有序补丁并通过 V57AP（88/88）与 D17AP（86/86）全新克隆 round-trip 验证：
   - `patches/xnu/peridot-f225-f528-bringup.patch`（`f225-f528` 基线增量）
   - `patches/xnu/peridot-arm64-16k-pages.patch`（受 `CONFIG_XNU_ARM64_16K_PAGES` 控制的 4K/16K 双模切换）
   - `patches/xnu/peridot-v57ap-vm-fault-text-fixup.patch`（Phase 2H `f75` `cs_text_fixup_page()` 修复）
   - `patches/xnu/peridot-v57ap-shared-region-8g.patch`（仅挂入 V57AP OS profile，D17AP 保持 6 GiB）
   - `patches/xnu/peridot-phase3c-vfs-vmm-amp-edge.patch`（Phase 3C APFS `VNOP_CREATE` 数据保护类模拟、`Preferences` `vmm-hide` 以及保留 4K/16K 宏的 `__ARM_AMP__=1` Edge 异构调度支持）
+  - `patches/xnu/fuxi-window-memory-excluded-ranges.patch`（Phase 3C-12 完整 10 GiB 物理内存与排除范围，源自 `UniXNU-fuxi`）
+  - `patches/xnu/peridot-phase3c9-3c15-kern-exec-overlays.patch`（Phase 3C-9..3C-15 共享 `air-cache` `01777`、`QcaBTType0` 运行时叠加挂载与 `WebKit.GPU` 早期注入叠加挂载）
 - **AMP 异构调度、显示流畅度与温控收敛**：`dts/peridot.dts` 标注 A520（`E`）/ A720+X4（`P`）簇并启用 `armcpu-edge=1`；修复 GPU IRQ 睡眠丢唤醒竞态（`tmo=0`）、启用 3 缓冲 `DPU_DB` 异步提前退帧与温控封顶 450ms 三簇+L3 触控提频；保留 `aonsensed` 并收敛崩溃守护进程后，`wifid` 日志风暴从 `115,076` 行降至 `782` 行，稳态温度 `soc=39.8°C`（`-794 mW`）。
 - **蜂窝数据（双模兼容）**：`PeridotBaseband.cpp` 在保留 `V57AP`（`mav25`）/ `D17AP`（`mav21`）运行时切换与 `(__DATA, __data) == 0 B` 的同时，合入 `F429` `AppleBaseband` 原子延迟注册、`earlyCcPid`/`earlyAbmPid` `SIGTERM` 唤醒、`__ARM_AMP__` 条件线程偏移与 `PeridotMpss` `agxOp>=2` ICCID 缓存判定；实机已验证中国电信 `460-11` 蜂窝上网且开机无“蜂窝网络问题”弹窗。
 - **Iris 硬解起播与 `Cryptex1,AppOS` Safari 120Hz**：`PeridotIris.cpp` 将 `flushSfrAndDebug` 移出中断上下文并在 `HFI_CMD_DRAIN` 后注入缓存的 Annex-B IDR 帧（消除 Safari H.264 网页视频起播闪灰）；声明 `Cryptex1,AppOS`（`043-69297-793.dmg`）与 `Cryptex1,AppTrustCache` 校验摘要，修复“设置 → APP → Safari 浏览器”白屏并实机启用 Safari 120Hz。
-- **待完成项（未完成）**：桌面小组件（`sig=5`）、V57AP 用户态蓝牙（`bluetoothd` 暂于 `lite_jobs` 抑制）、屏幕旋转过渡半屏帧、HEVC（`H.265`）硬解、以及将当前 `126.25 MiB`（仅限 `fastboot boot`）镜像瘦身至 `<= 96.00 MiB` 可刷写 `boot_a`。
+- **Phase 3C-7..3C-15 已实机验收**：小组件（放开 `siriactionsd`）与 Wi-Fi 取消扫描提速、共享 `air-cache`/`pso-v1` `01777`、原生 V57AP Type-0 `bluetoothd` + AirPods Pro 3 空间音频/头部追踪、完整 10 GiB 内存（`sane=9994..10030 MiB`）、4K H.264/HEVC 8/10-bit 与 4K60 VP9 真硬解（`PLL0 1656 MHz`、`hw=2774`、`fsr=0/0`、`Metal 36/36 / VP9 HW / AV1 -`），以及 BuiltIn Speaker 512 帧缓冲（外放 0 `HALS_OverloadMessage`）。
+- **待完成项（未完成）**：Phase 3C-15 92.26 MiB `boot_a` 固化镜像刷后首次开机/滑动关机/冷启动确认、Phase 3C-16 AV1（`av01`）8/10-bit VPU30 硬解、屏幕旋转过渡半屏帧、LIVE 长跑 `GPU_IRQ tmo` 排查。
 - **硬件、安全与零二进制红线**：`boot_a`/`boot_b` 分区上限 `96.00 MiB`（`100663296 B`），严禁刷写超限镜像；严禁弱化 MACF/Sandbox/AMFI 策略；仓库严禁包含任何本地编译产物或预编译二进制文件。
 
 ## 上游仓库与引用致谢
@@ -108,6 +111,8 @@ UniXNU-peridot/
   [`ArmVirtPlatform`](https://github.com/UniXNU/ArmVirtPlatform)、
   [`Ath12kWifi`](https://github.com/UniXNU/Ath12kWifi)、
   [`DarwinBoot`](https://github.com/UniXNU/DarwinBoot)、
+  [`NativeMetal`](https://github.com/UniXNU/NativeMetal)（`2ff51c4`）、
+  [`QcaBluetooth`](https://github.com/UniXNU/QcaBluetooth)、
   [`GopFramebuffer`](https://github.com/UniXNU/GopFramebuffer)、
   [`QcomGeniSpi`](https://github.com/UniXNU/QcomGeniSpi)、
   [`RamBlock`](https://github.com/UniXNU/RamBlock)、

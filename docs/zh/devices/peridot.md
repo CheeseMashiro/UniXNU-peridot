@@ -5,7 +5,7 @@ Xiaomi Poco F6 / Redmi Turbo 3（`peridot`, SM8635）统一主线仓库，在单
 
 | 目标 | OS Profile | 页大小 | Defconfig | 状态 |
 | --- | --- | --- | --- | --- |
-| **V57AP 16 KiB**（主线） | `ios-27.0.1-24A446-v57ap` | 16 KiB | `configs/peridot_defconfig` | Phase 1-3C-6 已实机验收 |
+| **V57AP 16 KiB**（主线） | `ios-27.0.1-24A446-v57ap` | 16 KiB | `configs/peridot_defconfig` | Phase 1-3C-15 已实机验收 |
 | D17AP 16 KiB（历史） | `ios-27.0.1-24A446` | 16 KiB | `configs/peridot_d17ap_16k_defconfig` | 冻结基线 |
 | D17AP 4 KiB（备份） | `ios-27.0.1-24A446` | 4 KiB | `configs/peridot_d17ap_4k_defconfig` | 冻结备份 |
 
@@ -14,7 +14,9 @@ Xiaomi Poco F6 / Redmi Turbo 3（`peridot`, SM8635）统一主线仓库，在单
 - **Phase 1-2H（`172011-959`）**：8/8 核原生 16 KiB（`curTG0=16K curTG1=16K`）、`vm_fault.c` `f75` text-fixups 生效（`tf_parsed=14`、`SpringBoard` 0 崩溃）、原生 120Hz DFPS、Metal `36/36`、Wi-Fi 正常上网。
 - **Phase 3A（`181037-812`）**：51 项干净 NGPU（`f530` Metal + 原生 16 KiB `PeridotAudio.driver`）、扬声器与键盘按键音正常、设置正常打开。
 - **Phase 3B–3C-6（`20261229-075838-065`）**：中国电信 `460-11` 蜂窝数据上网正常且消除开机弹窗、SM8635 `__ARM_AMP__=1` + `armcpu-edge=1` 异构调度与守护进程风暴收敛（稳态 `soc=39.8°C`、`-794 mW`）、GPU IRQ 竞态修复（`tmo=0`）+ 3 缓冲 `DPU_DB` 异步退帧 + 持久化 `/private/var/ngpu/air-cache`、`PeridotIris` `HFI_CMD_DRAIN` IDR 重播（Safari H.264 网页视频起播无闪灰）、以及 `Cryptex1,AppOS` 注入修复“设置 → APP → Safari 浏览器”白屏并启用 Safari 120Hz。
-- **待完成项**：桌面小组件（`sig=5`）、V57AP 用户态蓝牙（`bluetoothd`）、旋转半屏过渡帧、HEVC（`H.265`）硬解、以及 `<= 96.00 MiB` `boot_a` 镜像瘦身。
+- **Phase 3C-7–3C-13**：桌面小组件与 Wi-Fi 取消扫描提速、`air-cache` `01777`、原生 Type-0 `bluetoothd` 与 AirPods Pro 3 音频/空间音频/头部追踪（`20261229-200456-447`）、完整 10 GiB 物理内存（`sane=9994..10030 MiB`）。
+- **Phase 3C-14–3C-15（`20261230-231803-318`、`20261230-233606-349`）**：4K H.264/HEVC 8/10-bit 与 4K60 VP9 真硬解（`PLL0 1656 MHz`、`hw=2774`、`fsr=0/0`、`piqca +60.0/+37.0/+129.0 ms`）、512 帧外放缓冲（`HALS_Overload=0`）、`Metal 36/36 / VP9 HW / AV1 -`；92.26 MiB 固化镜像预刷 `fastboot boot` PASS 且已刷入 `boot_a`，待确认冷启动。
+- **待完成项**：刷后冷启动确认、Phase 3C-16 AV1（`av01`）8/10-bit 硬解、旋转半屏过渡帧与 LIVE `GPU_IRQ tmo`。
 
 ## 标准工作流
 

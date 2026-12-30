@@ -1,7 +1,7 @@
 {
   "device": "peridot",
   "soc": "SM8635",
-  "updated": "2026-12-29",
+  "updated": "2026-12-30",
   "targets": {
     "v57ap-16k": {
       "os_profile": "ios-27.0.1-24A446-v57ap",
@@ -50,14 +50,63 @@
             "PeridotIris deferred flushSfrAndDebug + HFI_CMD_DRAIN Annex-B IDR reseed (kIrisReseedTs) + quiet dbgLvl=0x18: Safari H.264 web video starts cleanly with zero grey flash",
             "V57AP Cryptex1,AppOS (1,155 files under preboot/Cryptexes/App/*) + 34/34 AppTrustCache entries staged (ADDON: f=1206 wr=1155 sm=202 fl=0): Settings -> Apps -> Safari loads and Safari 120Hz toggle verified"
           ]
+        },
+        {
+          "phase": "Phase 3C-7..3C-11 (Widgets, Wi-Fi Scan Cancel, Shared Air-Cache, Native Type-0 Bluetooth)",
+          "capture": "peridot-f531-16k-v57ap (3C-7..3C-11)",
+          "status": "hardware-verified",
+          "highlights": [
+            "Removed siriactionsd from lite_jobs (widget sig=5 resolved) and silenced nfcd/gamed crash loops in BootWatchdogPolicy.c",
+            "WifiNet.cpp cancels pending gCachedScan on join and kAbortScan to speed up new Wi-Fi password prompts",
+            "kern_exec.c native_air_cache_chmod_subdirs() chmods /private/var/ngpu/air-cache and pso-v1 shard directories 01777 for sandboxed uid sharing (AIR_CACHE ng=239/708 bnd=239/708)",
+            "Native V57AP Type-0 bluetoothd + QcaBTType0.dylib overlay with bt-transport-override=7 before 6 and bt_pcie_srs=1 removed; AirPods Pro 3 pairing/ACL verified (BT-f334: stg=6 err=0 vs=1)"
+          ]
+        },
+        {
+          "phase": "Phase 3C-12 (Bluetooth Audio & Full 10 GiB Physical RAM)",
+          "capture": "20261229-185156-419 / 20261229-185629-509",
+          "status": "hardware-verified",
+          "highlights": [
+            "Apple-signed BTAudioHALPlugin.driver loaded out-of-tree via /private/var/ngpu/audio MNT_UNION overlay (reusing mod[0] CDHash); AirPods Pro 3 audio, ANC, and Transparency verified",
+            "Applied fuxi-window-memory-excluded-ranges.patch + vm_compression_limit=163840 + PeridotUsbSerial MEM: telemetry (MEM: phys=0x881004000+0x280000000(10240MiB) max=10117MiB actual=10117MiB sane=9994MiB excl_pg=7809)"
+          ]
+        },
+        {
+          "phase": "Phase 3C-13 (AirPods Pro 3 Spatial Audio & 92.26 MiB boot_a Image)",
+          "capture": "20261229-200456-447 / 20261229-203823-791",
+          "status": "hardware-verified",
+          "highlights": [
+            "Patched V57AP bluetoothd Platform::supportsFeature(1) (4-byte nop at 0x100121d08) preserving isIPhone(); spatial audio, head tracking, ANC, and Transparency verified (Failed to get Spatial mode=0)",
+            "Addon-free 92.26 MiB boot_a image verified end-to-end (first boot, slide-to-power-off, and power-button cold boot)"
+          ]
+        },
+        {
+          "phase": "Phase 3C-14 (4K H.264 & HEVC 8/10-bit VPU30 HW Decode)",
+          "capture": "20261230-001829-815 / 20261230-083353-039",
+          "status": "hardware-verified",
+          "highlights": [
+            "PeridotIris.cpp expanded to 3 GiB SMMU IOVA, kIOMemoryPageable large DMA buffers, HEVC 8-bit Main / 10-bit Main10 (UBWC TP10 DPB + linear P010 output), and SM8635 pixel-stride HFI_PROP_LINEAR_STRIDE_SCANLINE (regStrideY >> 1)",
+            "1080p60/4K H.264 8-bit, HEVC 8-bit, 1080p60/4K HEVC Main10 SDR verified smooth with fsr=0/0 (hw=1116)"
+          ]
+        },
+        {
+          "phase": "Phase 3C-15 Build #13 (Upstream NativeMetal 2ff51c4 Sync, 4K60 VP9 HW Decode & 512-Frame Speaker)",
+          "capture": "20261230-231435-403 / 20261230-231803-318 (bringup) & 20261230-233158-498 / 20261230-233606-349 (92.26 MiB pre-flash)",
+          "status": "hardware-verified",
+          "highlights": [
+            "External UniXNU/NativeMetal (peridot-a735, local commit 1ec6dda on 2ff51c4): K_IORETURN_BUSY retry, XR10 554/555 sibling & GPU fast path, raw YCbCr 540..548 passthrough, VP9 dummy-AVC shell, IOSurfaceIsInUse + cooldown slot guard",
+            "PeridotIris.cpp: PeridotIrisCodecVp9, DECODE_ORDER_OUTPUT (0x0300015b), NO_OUTPUT handling, DROP_RESEED loop fix, stock 3-tier PLL0 clock ladder (1656 MHz / MVS0 552 MHz), removed per-frame dc civac",
+            "PeridotAudioPlugIn.c: BuiltIn Speaker kObjDevice min buffer raised 256 -> 512 frames (Receiver & Mic stay 256); HALS_OverloadMessage=0 under sustained 4K60 VP9 (TSENS soc=69.6C)",
+            "YouTube mobile 2K60 & 4K60 VP9 smooth, zero green lines, locked A/V sync (piqca +60.0/+37.0/+129.0 ms), clean speaker audio, IRIS-f393 stg=10 err=0 fsr=0/0 hw=2774, Bench Metal 36/36 / VP9 HW / AV1 -",
+            "92.26 MiB addon-free boot_a image (f531-16k-v57ap-p3c15-flashable-boot-92m.img) passed pre-flash fastboot boot (ADDON f=-1 wr=0, PERIDOT_F339_SLOT_OK: boot_a rc=2) and was flashed to boot_a (post-flash cold-boot confirmation pending)"
+          ]
         }
       ],
       "open_items": [
-        "Home screen widgets (Chronod/WidgetRenderer sig=5 trap)",
-        "V57AP userspace Bluetooth (bluetoothd / QcaBluetooth adaptation)",
-        "Screen rotation half-frame transition",
-        "HEVC (H.265) hardware video decode in PeridotIris",
-        "Shrink V57AP bring-up image (126.25 MiB fastboot boot only) to <=96.00 MiB flashable boot_a"
+        "Post-flash confirmation of Phase 3C-15 92.26 MiB boot_a image (first boot, slide-to-power-off, and power-button cold boot)",
+        "Phase 3C-16: AV1 (av01) 8/10-bit VPU30 hardware video decode (stock SM8635 msm_video.ko confirms cliffs_vdec_*_av1 tables)",
+        "Long-running LIVE GPU_IRQ tmo investigation (DPU_DB tmo=0, DISP_COPY giveup=0)",
+        "Screen rotation half-frame transition frame"
       ]
     },
     "d17ap-16k": {

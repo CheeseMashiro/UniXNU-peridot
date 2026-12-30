@@ -6,7 +6,7 @@ on a single `main` branch.
 
 | Target | OS Profile | Page Size | Defconfig | Status |
 | --- | --- | --- | --- | --- |
-| **V57AP 16 KiB** (mainline) | `ios-27.0.1-24A446-v57ap` | 16 KiB | `configs/peridot_defconfig` | Phase 1-3C-6 hardware verified |
+| **V57AP 16 KiB** (mainline) | `ios-27.0.1-24A446-v57ap` | 16 KiB | `configs/peridot_defconfig` | Phase 1-3C-15 hardware verified |
 | D17AP 16 KiB (legacy) | `ios-27.0.1-24A446` | 16 KiB | `configs/peridot_d17ap_16k_defconfig` | Frozen baseline |
 | D17AP 4 KiB (backup) | `ios-27.0.1-24A446` | 4 KiB | `configs/peridot_d17ap_4k_defconfig` | Frozen backup |
 
@@ -15,7 +15,9 @@ on a single `main` branch.
 - **Phase 1-2H (`172011-959`)**: 8/8 cores native 16 KiB (`curTG0=16K curTG1=16K`), `vm_fault.c` `f75` text-fixups active (`tf_parsed=14`, `SpringBoard` crashes=0), native 120 Hz DFPS, Metal `36/36`, Wi-Fi working.
 - **Phase 3A (`181037-812`)**: Clean 51-entry NGPU (`f530` Metal + native 16 KiB `PeridotAudio.driver`), speaker and keyboard click audio working, Settings opens cleanly.
 - **Phase 3B–3C-6 (`20261229-075838-065`)**: China Telecom `460-11` cellular data online (boot alert resolved), SM8635 `__ARM_AMP__=1` + `armcpu-edge=1` Edge scheduling (`soc=39.8°C`, `-794 mW`), GPU IRQ race fix (`tmo=0`) + 3-buffer `DPU_DB` async early-retire + persistent `/private/var/ngpu/air-cache`, `PeridotIris` IDR reseed (clean Safari H.264 video startup without grey flash), and `Cryptex1,AppOS` staging (`Settings -> Apps -> Safari` & Safari 120 Hz enabled).
-- **Open items**: Home screen widgets (`sig=5`), V57AP userspace Bluetooth (`bluetoothd`), rotation half-frame transition, HEVC (`H.265`) decode, and `<= 96.00 MiB` `boot_a` image shrink.
+- **Phase 3C-7–3C-13**: Widgets (`sig=5`) & Wi-Fi scan cancel, `air-cache` `01777`, native V57AP Type-0 `bluetoothd` + AirPods Pro 3 audio/spatial audio/head tracking (`20261229-200456-447`), full 10 GiB physical RAM (`sane=9994..10030 MiB`), and 92.26 MiB `boot_a` image workflow.
+- **Phase 3C-14–3C-15 (`20261230-231803-318`, `20261230-233606-349`)**: 4K H.264/HEVC 8/10-bit & 4K60 VP9 HW decode (`PLL0 1656 MHz`, `IRIS-f393 stg=10 err=0 fsr=0/0 hw=2774`), locked A/V sync (`piqca +60.0/+37.0/+129.0 ms`), 512-frame BuiltIn Speaker buffer (`HALS_Overload=0`), `Metal 36/36 / VP9 HW / AV1 -`; 92.26 MiB `boot_a` passed pre-flash `fastboot boot` and is flashed awaiting cold-boot confirmation.
+- **Open items**: Post-flash cold-boot confirmation, Phase 3C-16 AV1 (`av01`) 8/10-bit VPU30 HW decode, rotation half-frame transition, and LIVE `GPU_IRQ tmo`.
 
 ## Workflow
 

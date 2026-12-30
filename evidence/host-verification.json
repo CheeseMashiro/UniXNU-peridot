@@ -2,28 +2,28 @@
   "device": "peridot",
   "soc": "SM8635",
   "os_profile": "ios-27.0.1-24A446-v57ap",
-  "revision": "6ccd3082e56de4fec9a3b3b3a8d36eb6888b9f93",
-  "verified_on": "2026-12-29",
+  "revision": "26d9f0093bad0cdbeb2189decf2df43cc0b8bf12",
+  "verified_on": "2026-12-30",
   "checks": [
     {
       "name": "pre-push-check",
-      "command": "python3 -B scripts/pre-push-check.py",
-      "result": "ALL PRE-PUSH CHECKS PASSED (board.toml 918/1000 B, 24 patch entries, 23 Python files, package.sh 3-target dry-run, dtc dts/peridot.dts, hygiene zero binaries/CRLF, porting-record check)"
+      "command": "python3 -B scripts/pre-push-check.py --sm8550-dts <sm8550>/dts",
+      "result": "ALL PRE-PUSH CHECKS PASSED (board.toml 980/1000 B, 14 text_fixups, 26 patch entries, 23 Python files, package.sh 3-target dry-run, dtc dts/peridot.dts, hygiene zero binaries/CRLF, porting-record check)"
     },
     {
       "name": "xnu-round-trip-d17ap",
-      "command": "git apply <84 D17AP patches> on xnu-12377.121.6 (ac9718fb1af6)",
-      "result": "84/84 patches applied with 0 failures; XNU_ARM64_16K_PAGES 4K/16K toggle preserved"
+      "command": "git apply <86 D17AP patches> on xnu-12377.121.6 (ac9718fb1af6)",
+      "result": "86/86 patches applied with 0 failures; XNU_ARM64_16K_PAGES 4K/16K toggle preserved in BCM2837.h"
     },
     {
       "name": "xnu-round-trip-v57ap",
-      "command": "git apply <86 V57AP patches> on xnu-12377.121.6 (ac9718fb1af6)",
-      "result": "86/86 patches applied with 0 failures; hvg_sysctl.c, kpi_vfs.c, and sched_clutch.c match live Phase 3C-6 V57AP tree byte-for-byte"
+      "command": "git apply <88 V57AP patches> on xnu-12377.121.6 (ac9718fb1af6)",
+      "result": "88/88 patches applied with 0 failures; bsd/kern/kern_exec.c, bsd/vm/vm_unix.c, osfmk/arm/pmap/pmap.c, osfmk/arm/pmap/pmap.h, osfmk/arm64/arm_vm_init.c, and osfmk/vm/vm_resident.c match live Phase 3C-15 V57AP tree byte-for-byte (0 B diff)"
     },
     {
       "name": "c-cxx-abi-data-gates",
-      "command": "cross-clang 8 modified C/C++ units && size -m / otool disassembly",
-      "result": "PASS: PeridotBaseband (AMP & non-AMP), PeridotMpss, and PeridotIris (__DATA,__data)==0 B; PeridotGpuProbe<=48 B; NativeAdrenoPublish<=16 B; NativeLegacyDisplay<=16 B; BootWatchdogPolicy<=256 B"
+      "command": "otool -l __DATA,__data audit + byte-for-byte source parity across 6 synced units",
+      "result": "PASS: PeridotIris.o=0 B, PeridotBaseband.o=0 B, PeridotMpss.o=0 B, PeridotGpuProbe.o=48 B, NativeAdrenoPublish.o=16 B, NativeLegacyDisplay.o=16 B, PeridotUsbSerial.o=8 B, BootWatchdogPolicy.o=200 B (all within limits)"
     },
     {
       "name": "double-deep-zero-binary-audit",

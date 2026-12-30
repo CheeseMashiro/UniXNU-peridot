@@ -12,7 +12,7 @@ Official porting record: [porting.toml](porting.toml) ([UniXNU porting records g
 
 | Target | OS Profile (`--os`) | Page Size (`--page-size`) | Defconfig | Role |
 | --- | --- | --- | --- | --- |
-| **V57AP 16 KiB** | `ios-27.0.1-24A446-v57ap` | `16k` | `configs/peridot_defconfig` | Default mainline — Phase 1–3C-6 hardware verified (iPhone 17 donor, AMP Edge, 120 Hz DFPS, `mav25` cellular, audio, Safari H.264 & 120 Hz) |
+| **V57AP 16 KiB** | `ios-27.0.1-24A446-v57ap` | `16k` | `configs/peridot_defconfig` | Default mainline — Phase 1–3C-15 hardware verified (iPhone 17 donor, AMP Edge, 120 Hz DFPS, `mav25` cellular, Type-0 BT/spatial audio, full 10 GiB RAM, 4K60 HEVC/VP9 HW decode, 512-frame speaker; 92.26 MiB `boot_a` pre-flash PASS & flashed, cold-boot pending) |
 | D17AP 16 KiB | `ios-27.0.1-24A446` | `16k` | `configs/peridot_d17ap_16k_defconfig` | Legacy 16 KiB target (iPhone 13 donor, `mav21`) |
 | D17AP 4 KiB | `ios-27.0.1-24A446` | `4k` | `configs/peridot_d17ap_4k_defconfig` | Legacy 4 KiB backup target (iPhone 13 donor, `mav21`) |
 
@@ -78,7 +78,8 @@ UniXNU-peridot/
 - **AMP Edge, Display & GPU Smoothness**: `dts/peridot.dts` classifies A520 (`E`) and A720/X4 (`P`) clusters under `armcpu-edge=1`; `NativeAdrenoPublish.cpp` + `PeridotGpuProbe.cpp` close the GPU IRQ sleep wakeup race (`tmo=0`) with thermal-capped 450 ms 3-cluster+L3 touch boost; `NativeLegacyDisplay.cpp` enables 3-buffer `DPU_DB` async early-retire at 120 Hz (`soc=39.8°C`, `-794 mW` idle).
 - **Cellular (`PeridotBaseband.cpp`, `PeridotMpss.cpp`)**: Preserves runtime `V57AP` (`mav25`) / `D17AP` (`mav21`) selection and `(__DATA, __data) == 0 B`, adds deferred atomic `F429` `AppleBaseband` registration + `earlyCcPid`/`earlyAbmPid` `SIGTERM` nudges + conditional `__ARM_AMP__` thread offsets, and verifies China Telecom `460-11` mobile data with zero boot alert banners.
 - **Iris Hardware Video & `Cryptex1,AppOS` Safari**: `PeridotIris.cpp` defers `flushSfrAndDebug` out of ISR and reseeds cached Annex-B IDR frames across `HFI_CMD_DRAIN` (eliminating Safari H.264 startup grey flash); `profile.toml` & `proprietary-files.txt` declare `Cryptex1,AppOS` (`043-69297-793.dmg`) + `Cryptex1,AppTrustCache` pins so `Settings -> Apps -> Safari` and Safari 120 Hz work cleanly.
-- **Open items (not yet complete)**: Home screen widgets (`sig=5`), V57AP userspace Bluetooth (`bluetoothd` suppressed in `lite_jobs`), screen rotation half-frame transition, HEVC (`H.265`) decode, and shrinking the `126.25 MiB` `fastboot boot` bring-up image to `<= 96.00 MiB` `boot_a`.
+- **Phase 3C-7..3C-15 highlights**: Widgets (`siriactionsd` enabled) & Wi-Fi scan cancel, shared `air-cache`/`pso-v1` `01777`, V57AP native Type-0 `bluetoothd` + AirPods Pro 3 spatial audio (`BTAudioHALPlugin.driver` overlay), full 10 GiB RAM (`fuxi-window-memory-excluded-ranges.patch` + `vm_compression_limit=163840`), 4K H.264/HEVC 8/10-bit & 4K60 VP9 HW decode (`PeridotIris.cpp` 1656 MHz PLL0 + external `UniXNU/NativeMetal` `2ff51c4`), and 512-frame BuiltIn Speaker buffer (0 `HALS_OverloadMessage`).
+- **Open items (not yet complete)**: Post-flash cold-boot confirmation of the flashed Phase 3C-15 92.26 MiB `boot_a` image, Phase 3C-16 AV1 (`av01`) 8/10-bit VPU30 HW decode, screen rotation half-frame transition, and long-running LIVE `GPU_IRQ tmo` investigation.
 - **Zero-binary policy**: Zero locally compiled objects, Mach-O/ELF/PE executables, archives, disk images, `build_f*.py` scripts, `*.f*bak` backups, or proprietary Apple/vendor blobs are stored in Git.
 
 ## Upstream Repositories & Acknowledgments

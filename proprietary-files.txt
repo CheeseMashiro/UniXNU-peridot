@@ -26,3 +26,8 @@ firmware:iris_vpu
 # Precompiled UEFI DXE binaries and extracted Apple HAL plugin (never committed to Git)
 firmware:uefi-dxe-binaries (scripts/firmware/Binaries/peridot.tar.gz)
 apple:BTAudioHALPlugin.driver
+apple:GPUExtension.appex (com.apple.WebKit.GPU, Info.plist, _CodeSignature/CodeResources)
+
+# External companion open-source repos (built locally; never vendored as binaries)
+# source:UniXNU/NativeMetal (branch peridot-a735, merged upstream 2ff51c4)
+# source:UniXNU/QcaBluetooth (QcaBTType0.dylib)

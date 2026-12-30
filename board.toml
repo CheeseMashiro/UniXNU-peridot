@@ -189,7 +189,8 @@ BUILDID_STRING = "peridot-unixnu"
 
 [payload]
 volume = "PERIDOTES"
-size_mib = 124
+# Bring-up payload size (with gpuaddon); addon-free <=96 MiB boot_a image uses size_mib = 90 / 0xADA00000.
+size_mib = 136
 root_policies = "{tree}/build/sheng-source-storage/root-policies.bin"
 loader = "firmware"
 title = "peridot first boot: UniXNU"
@@ -244,7 +245,10 @@ kernel_args = [
   "peridot-battery=1",
   "peridot-backlight=1",
   "peridot-audio=1",
-  "peridot-bt-hal=0",
+  "bt-transport-override=7",
+  "bt-transport-override=6",
+  "vm_compression_limit=163840",
+  "peridot-bt-hal=1",
   "sheng-data-persist=2",
   "sheng-staged-apps=1",
   "owner-staged-apps=1",
@@ -267,7 +271,6 @@ kernel_args = [
   "sheng-smp=1",
   "armcpu-spi-ipi=1",
   "armcpu-self-ipi=1",
-  "armcpu-edge=1",
   "use_contiguous_hint=0",
 ]
 
@@ -298,7 +301,7 @@ os_patch_level = "2025-06"
 path = "/chosen"
 props = [
   { name = "linux,initrd-start", type = "x", value = "0xA8000000" },
-  { name = "linux,initrd-end", type = "x", value = "0xAFC00000" },
+  { name = "linux,initrd-end", type = "x", value = "0xB0800000" },
 ]
 
 [[bootimg.dtb_node]]

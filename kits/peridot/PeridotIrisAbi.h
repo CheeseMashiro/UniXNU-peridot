@@ -9,10 +9,14 @@
 #define PERIDOT_IRIS_ABI_VERSION      2u
 #define PERIDOT_IRIS_MAX_OUT_SLOTS    24u
 #define PERIDOT_IRIS_MAX_BATCH_FRAMES 8u
+#define PERIDOT_IRIS_OPEN_FLAG_10BIT        1u   /* HEVC Main10 / VP9 Profile 2: linear P010 output + UBWC TP10 DPB */
+#define PERIDOT_IRIS_OPEN_FLAG_DECODE_ORDER 2u   /* HFI_PROP_DECODE_ORDER_OUTPUT=1: 1-in-1-out decode order (WebKit MSE / OutputHandler / VP9) */
+#define PERIDOT_IRIS_FRAME_FLAG_NO_OUTPUT   8u   /* VPU30 HFI_PROP_NO_OUTPUT (e.g. VP9 hidden alt-ref frame; slotId=0xFFFFFFFF) */
 
 enum PeridotIrisCodec : uint32_t {
     PeridotIrisCodecAvc  = 1u,
     PeridotIrisCodecHevc = 3u,
+    PeridotIrisCodecVp9  = 5u,
 };
 
 enum PeridotIrisSelector : uint32_t {

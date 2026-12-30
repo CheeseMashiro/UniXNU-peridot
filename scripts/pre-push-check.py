@@ -73,10 +73,12 @@ def check_configs():
     cmdline = ' '.join(kargs)
     if len(cmdline) >= 1000:
         raise CheckFailure(f'board.toml kernel_args too long: {len(cmdline)} B (limit < 1000)')
-    for req in ('peridot-island-top=0', 'peridot-corner-r=0', 'sheng-vsync=120', 'peridot-panel-hz=120', 'peridot-audio=1', 'peridot-bt-hal=0'):
+    for req in ('peridot-island-top=0', 'peridot-corner-r=0', 'sheng-vsync=120', 'peridot-panel-hz=120', 'peridot-audio=1', 'peridot-bt-hal=1', 'bt-transport-override=7', 'bt-transport-override=6', 'vm_compression_limit=163840'):
         if req not in kargs:
             raise CheckFailure(f'board.toml kernel_args missing {req}')
-    for banned in ('bt-transport-override=7', 'bt-transport-override=6', 'debug=0x14e'):
+    if kargs.index('bt-transport-override=7') >= kargs.index('bt-transport-override=6'):
+        raise CheckFailure('board.toml kernel_args must place bt-transport-override=7 before bt-transport-override=6')
+    for banned in ('bt_pcie_srs=1', 'debug=0x14e'):
         if banned in kargs:
             raise CheckFailure(f'board.toml kernel_args should not contain {banned}')
 

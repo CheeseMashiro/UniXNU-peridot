@@ -33,3 +33,9 @@ peridot-v57ap-vm-fault-text-fixup.patch
 # Phase 3C: APFS VNOP_CREATE dataprotect class emulation, Preferences vmm-hide,
 # and SM8635 __ARM_AMP__=1 Edge clutch scheduler topology support
 peridot-phase3c-vfs-vmm-amp-edge.patch
+
+# Phase 3C-12: full physical memory reporting with excluded ranges (from UniXNU-fuxi)
+fuxi-window-memory-excluded-ranges.patch
+
+# Phase 3C-9..3C-15: shared air-cache 01777 chmod, QcaBTType0 runtime overlay, and WebKit.GPU early overlay
+peridot-phase3c9-3c15-kern-exec-overlays.patch

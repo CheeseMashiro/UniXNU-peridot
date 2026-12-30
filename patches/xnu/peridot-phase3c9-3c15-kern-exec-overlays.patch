@@ -1,0 +1,164 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8926,6 +8926,73 @@
+ 	}
+ 	return error;
+ }
++/* PERIDOT_P3C9: shard directories of the shared AIR/PSO shader cache were created 0755 by uid 501 processes, so uid 88
++ * (backboardd/_windowserver) and other uids got EACCES on every store. Make each direct child directory of the cache
++ * root world-writable + sticky (01777) at boot, before any daemon runs. Returns the number of directories fixed. */
++static int
++native_air_cache_chmod_subdirs(const char *root_path)
++{
++	vfs_context_t ctx = vfs_context_current();
++	vnode_t dvp = NULLVP;
++	if (vnode_lookup(root_path, 0, &dvp, ctx) != 0 || !dvp) {
++		return -1;
++	}
++	char *buf = kalloc_data(4096, Z_WAITOK);
++	uio_t uio = buf ? uio_create(1, 0, UIO_SYSSPACE, UIO_READ) : NULL;
++	if (!buf || !uio) {
++		if (uio) {
++			uio_free(uio);
++		}
++		if (buf) {
++			kfree_data(buf, 4096);
++		}
++		vnode_put(dvp);
++		return -1;
++	}
++	int fixed = 0;
++	int eof = 0;
++	for (int iter = 0; iter < 64 && !eof; ++iter) {
++		uio_reset(uio, uio_offset(uio), UIO_SYSSPACE, UIO_READ);
++		uio_addiov(uio, CAST_USER_ADDR_T(buf), 4096);
++		int entries = 0;
++		if (VNOP_READDIR(dvp, uio, 0, &eof, &entries, ctx)) {
++			break;
++		}
++		const size_t used = 4096 - (size_t)uio_resid(uio);
++		if (!used) {
++			break;
++		}
++		for (size_t at = 0; at + sizeof(struct dirent) - sizeof(((struct dirent *)0)->d_name) <= used;) {
++			const struct dirent *e = (const struct dirent *)(buf + at);
++			if (!e->d_reclen) {
++				break;
++			}
++			const uint16_t nlen = e->d_namlen;
++			if (nlen && nlen < 32 &&
++				!((nlen == 1 && e->d_name[0] == '.') || (nlen == 2 && e->d_name[0] == '.' && e->d_name[1] == '.'))) {
++				char sub[160];
++				snprintf(sub, sizeof(sub), "%s/%.*s", root_path, (int)nlen, e->d_name);
++				vnode_t svp = NULLVP;
++				if (vnode_lookup(sub, VNODE_LOOKUP_NOFOLLOW, &svp, ctx) == 0 && svp) {
++					if (vnode_vtype(svp) == VDIR) {
++						struct vnode_attr va;
++						VATTR_INIT(&va);
++						VATTR_SET(&va, va_mode, 01777);
++						if (!vnode_setattr(svp, &va, ctx)) {
++							fixed++;
++						}
++					}
++					vnode_put(svp);
++				}
++			}
++			at += e->d_reclen;
++		}
++	}
++	uio_free(uio);
++	kfree_data(buf, 4096);
++	vnode_put(dvp);
++	return fixed;
++}
+ static void
+ native_gpu_addon_prepare(proc_t p, user_addr_t scratch)
+ {
+@@ -8945,12 +9012,50 @@
+ 		mc_err |= native_air_cache_mkdir(p, scratch, "/private/var/mobile/Library/Caches/NativeAdrenoMetal.cache", 0755, 501, 501);
+ 		mc_err |= native_air_cache_mkdir(p, scratch, "/private/var/mobile/Library/Caches/NativeAdrenoMetal.cache/air-v3", 01777, 501, 501);
+ 		ac_err |= native_air_cache_mkdir(p, scratch, "/private/var/ngpu/air-cache", 01777, 501, 501);
++		(void)native_air_cache_mkdir(p, scratch, "/private/var/ngpu/air-cache/pso-v1", 01777, 501, 501);
++		{
++			int ac_fix = native_air_cache_chmod_subdirs("/private/var/ngpu/air-cache");
++			int pso_fix = native_air_cache_chmod_subdirs("/private/var/ngpu/air-cache/pso-v1");
++			extern int printf_p3c9(const char *s) __asm("_printf");
++			extern int snprintf_p3c9(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++			char _msg[160];
++			snprintf_p3c9(_msg, sizeof(_msg), "peridot-air-cache: chmod 01777 air_dirs=%d pso_dirs=%d\n", ac_fix, pso_fix);
++			printf_p3c9(_msg);
++		}
+ 		ac_err |= native_air_cache_mkdir(p, scratch, "/private/var/ngpu/addons/NativeAdrenoMetal.bundle/air-cache", 0755, 0, 0);
+ 		native_air_cache_status = mc_err ? mc_err : ac_err;
+ 		if (!ac_err) {
+ 			native_air_cache_stage = 2;
+ 		}
+ 	}
++	{
++		/* PERIDOT_P3C11: V57AP native Type-0 Bluetooth runtime (UniXNU/QcaBluetooth). Signed QcaBTType0.dylib is unioned over
++		 * /usr/lib first; only then patched bluetoothd + BlueTool shim are unioned over /usr/sbin (bluetoothd names the dylib). */
++		vnode_t q_src = NULLVP;
++		int lib_rc = -1, qbt_probe = -1, dyld_probe = -1, sbin_rc = -1, bt_probe = -1, btd_probe = -1, nd_probe = -1;
++#define P3C11_PROBE(path, out) do { vnode_t _pv = NULLVP; (out) = vnode_lookup((path), 0, &_pv, vfs_context_current()); if (!(out) && _pv) { vnode_put(_pv); } } while (0)
++		if (!vnode_lookup("/private/var/ngpu/usr_lib/QcaBTType0.dylib", 0, &q_src, vfs_context_current()) && q_src) {
++			vnode_put(q_src);
++			lib_rc = native_cryptex_os_bind(p, scratch, "/private/var/ngpu/usr_lib", "/usr/lib", MNT_UNION);
++			P3C11_PROBE("/usr/lib/QcaBTType0.dylib", qbt_probe);
++			P3C11_PROBE("/usr/lib/dyld", dyld_probe);
++			vnode_t s_src = NULLVP;
++			if (lib_rc == 0 && qbt_probe == 0 && dyld_probe == 0 &&
++			    !vnode_lookup("/private/var/ngpu/usr_sbin/bluetoothd", 0, &s_src, vfs_context_current()) && s_src) {
++				vnode_put(s_src);
++				sbin_rc = native_cryptex_os_bind(p, scratch, "/private/var/ngpu/usr_sbin", "/usr/sbin", MNT_UNION);
++				P3C11_PROBE("/usr/sbin/BlueTool", bt_probe);
++				P3C11_PROBE("/usr/sbin/bluetoothd", btd_probe);
++				P3C11_PROBE("/usr/sbin/notifyd", nd_probe);
++			}
++		}
++#undef P3C11_PROBE
++		extern int printf_p3c9(const char *s) __asm("_printf");
++		extern int snprintf_p3c9(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		char _msg[200];
++		snprintf_p3c9(_msg, sizeof(_msg), "peridot-bt-runtime: lib_rc=%d qbt=%d dyld=%d sbin_rc=%d bt=%d btd=%d notifyd=%d\\n", lib_rc, qbt_probe, dyld_probe, sbin_rc, bt_probe, btd_probe, nd_probe);
++		printf_p3c9(_msg);
++	}
+ 	static const char extensions_source[] = "/private/var/ngpu/addons", extensions_point[] = "/System/Library/Extensions";
+ 	static const char daemons_source[] = "/private/var/ngpu/daemons", daemons_point[] = "/System/Library/LaunchDaemons";
+ 	native_gpu_addon_mount(p, scratch, 0x400, extensions_source, sizeof(extensions_source), extensions_point,
+@@ -9088,6 +9193,36 @@
+ 				vnode_put(mp_probe);
+ 			}
+ 		}
++	{
++		/* PERIDOT_P3C15_WK_GPU: Union-mount patched com.apple.WebKit.GPU (loads /usr/lib/PeridotVideoFixEarly.dylib
++		 * before GPUConnectionToWebProcess queries VP9 hardware decode support) on both /System and Cryptexes/OS. */
++		vnode_t _ev = NULLVP, _wv = NULLVP;
++		int d_probe = -1, s_probe = -1, w1 = -1, w2 = -1, p_bin = -1, p_pl = -1;
++		if (!(d_probe = vnode_lookup("/usr/lib/PeridotVideoFixEarly.dylib", 0, &_ev, vfs_context_current())) && _ev) {
++			vnode_put(_ev);
++		}
++		if (!(s_probe = vnode_lookup("/private/var/ngpu/webkit_gpu/com.apple.WebKit.GPU", 0, &_wv, vfs_context_current())) && _wv) {
++			vnode_put(_wv);
++		}
++		if (d_probe == 0 && s_probe == 0) {
++			w1 = native_cryptex_os_bind(p, scratch, "/private/var/ngpu/webkit_gpu",
++			    "/System/Library/ExtensionKit/Extensions/GPUExtension.appex", MNT_UNION);
++			w2 = native_cryptex_os_bind(p, scratch, "/private/var/ngpu/webkit_gpu",
++			    "/private/preboot/Cryptexes/OS/System/Library/ExtensionKit/Extensions/GPUExtension.appex", MNT_UNION);
++			vnode_t _bp = NULLVP, _pp = NULLVP;
++			if (!(p_bin = vnode_lookup("/System/Cryptexes/OS/System/Library/ExtensionKit/Extensions/GPUExtension.appex/com.apple.WebKit.GPU", 0, &_bp, wctx)) && _bp) {
++				vnode_put(_bp);
++			}
++			if (!(p_pl = vnode_lookup("/System/Cryptexes/OS/System/Library/ExtensionKit/Extensions/GPUExtension.appex/Info.plist", 0, &_pp, wctx)) && _pp) {
++				vnode_put(_pp);
++			}
++		}
++		extern int printf_p3c15(const char *s) __asm("_printf");
++		extern int snprintf_p3c15(char *b, size_t l, const char *f, ...) __asm("_snprintf");
++		char _wkmsg[160];
++		snprintf_p3c15(_wkmsg, sizeof(_wkmsg), "peridot-wk-gpu: dylib=%d w1=%d w2=%d bin=%d pl=%d\n", d_probe, w1, w2, p_bin, p_pl);
++		printf_p3c15(_wkmsg);
++	}
+ 		static const char *const sb_dirs[] = {
+ 			"/private/var/mobile",
+ 			"/private/var/mobile/Library",

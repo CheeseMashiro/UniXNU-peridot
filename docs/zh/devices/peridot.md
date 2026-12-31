@@ -5,7 +5,7 @@ Xiaomi Poco F6 / Redmi Turbo 3（`peridot`, SM8635）统一主线仓库，在单
 
 | 目标 | OS Profile | 页大小 | Defconfig | 状态 |
 | --- | --- | --- | --- | --- |
-| **V57AP 16 KiB**（主线） | `ios-27.0.1-24A446-v57ap` | 16 KiB | `configs/peridot_defconfig` | Phase 1-3C-15 已实机验收 |
+| **V57AP 16 KiB**（主线） | `ios-27.0.1-24A446-v57ap` | 16 KiB | `configs/peridot_defconfig` | Phase 1-3C-16 已实机验收 |
 | D17AP 16 KiB（历史） | `ios-27.0.1-24A446` | 16 KiB | `configs/peridot_d17ap_16k_defconfig` | 冻结基线 |
 | D17AP 4 KiB（备份） | `ios-27.0.1-24A446` | 4 KiB | `configs/peridot_d17ap_4k_defconfig` | 冻结备份 |
 
@@ -15,8 +15,9 @@ Xiaomi Poco F6 / Redmi Turbo 3（`peridot`, SM8635）统一主线仓库，在单
 - **Phase 3A（`181037-812`）**：51 项干净 NGPU（`f530` Metal + 原生 16 KiB `PeridotAudio.driver`）、扬声器与键盘按键音正常、设置正常打开。
 - **Phase 3B–3C-6（`20261229-075838-065`）**：中国电信 `460-11` 蜂窝数据上网正常且消除开机弹窗、SM8635 `__ARM_AMP__=1` + `armcpu-edge=1` 异构调度与守护进程风暴收敛（稳态 `soc=39.8°C`、`-794 mW`）、GPU IRQ 竞态修复（`tmo=0`）+ 3 缓冲 `DPU_DB` 异步退帧 + 持久化 `/private/var/ngpu/air-cache`、`PeridotIris` `HFI_CMD_DRAIN` IDR 重播（Safari H.264 网页视频起播无闪灰）、以及 `Cryptex1,AppOS` 注入修复“设置 → APP → Safari 浏览器”白屏并启用 Safari 120Hz。
 - **Phase 3C-7–3C-13**：桌面小组件与 Wi-Fi 取消扫描提速、`air-cache` `01777`、原生 Type-0 `bluetoothd` 与 AirPods Pro 3 音频/空间音频/头部追踪（`20261229-200456-447`）、完整 10 GiB 物理内存（`sane=9994..10030 MiB`）。
-- **Phase 3C-14–3C-15（`20261230-231803-318`、`20261230-233606-349`）**：4K H.264/HEVC 8/10-bit 与 4K60 VP9 真硬解（`PLL0 1656 MHz`、`hw=2774`、`fsr=0/0`、`piqca +60.0/+37.0/+129.0 ms`）、512 帧外放缓冲（`HALS_Overload=0`）、`Metal 36/36 / VP9 HW / AV1 -`；92.26 MiB 固化镜像预刷 `fastboot boot` PASS 且已刷入 `boot_a`，待确认冷启动。
-- **待完成项**：刷后冷启动确认、Phase 3C-16 AV1（`av01`）8/10-bit 硬解、旋转半屏过渡帧与 LIVE `GPU_IRQ tmo`。
+- **Phase 3C-14–3C-15（`20261230-231803-318`、`20261230-233606-349`）**：4K H.264/HEVC 8/10-bit 与 4K60 VP9 真硬解（`PLL0 1656 MHz`、`hw=2774`、`fsr=0/0`、`piqca +60.0/+37.0/+129.0 ms`）、512 帧外放缓冲（`HALS_Overload=0`）、`Metal 36/36 / VP9 HW / AV1 -`；92.26 MiB 固化镜像预刷 `fastboot boot`、刷入 `boot_a`、滑动关机与冷启动均已验收 PASS（2026-12-31）。
+- **Phase 3C-16 Build #6（`20261231-090226-211`、`090557-227`、`090727-187`、`112600-583`）**：AV1（`av01`）8/10-bit 4K VPU30 硬解（`kHfiBufHostCbNonSecurePixel=0x2000`、`OP_POINT=0`、`DRAP_CONFIG=0`、`persist=0x1c7800`、`initComvCap` `15/16` 实现 `reusedInt=1`）及 `kits/peridot/tools/PeridotVideoFixEarly.c` 仅链接 `libSystem` 的 `VTCopyAV1DecoderCapabilitiesDictionary` 尾跳 hook；YouTube 1080p/1440p/4K AV1 与 VP9 流畅（`VP9 1440p 1055/1055`、`AV1 1080p 339/339`、`AV1 720p`、`IRIS-f393 stg=10 err=0 fsr=0/0 hw=1878`、`HALS_Overload=0`、`AMFI_reject=0`；UniXNU Bench 显示 `AV1 SW` 已证实为上游 `detector.js` `av01.0.08M.08` 请求 60fps Bug）。92.26 MiB `p3c16` 固化镜像预刷 FULL（`ADDON f=-1 wr=0`、`PROBE16K 8/8`、`MEM sane=10030MiB`、`DO_IO frames=512`）、首次开机、AV1 播放、滑动关机与无 USB 冷启动均已通过。
+- **待完成项**：无 USB 冷启动偶发 UEFI 菜单前跑码复位观察（前 2 次复位、第 3 次成功，`Image.gz-dtb` 与 3C-15 逐字节一致）、可选专项抓包（10-bit AV1 与 `3840x2160` AV1 `UC open OK`）、旋转半屏过渡帧与 LIVE `GPU_IRQ tmo`。
 
 ## 标准工作流
 

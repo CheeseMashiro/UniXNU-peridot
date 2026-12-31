@@ -2,33 +2,28 @@
   "device": "peridot",
   "soc": "SM8635",
   "os_profile": "ios-27.0.1-24A446-v57ap",
-  "revision": "26d9f0093bad0cdbeb2189decf2df43cc0b8bf12",
-  "verified_on": "2026-12-30",
+  "revision": "d940b536aeb6ecb3d437fa292c1ff2e6996d0346",
+  "verified_on": "2026-12-31",
   "checks": [
     {
       "name": "pre-push-check",
-      "command": "python3 -B scripts/pre-push-check.py --sm8550-dts <sm8550>/dts",
+      "command": "python3 -B scripts/pre-push-check.py",
       "result": "ALL PRE-PUSH CHECKS PASSED (board.toml 980/1000 B, 14 text_fixups, 26 patch entries, 23 Python files, package.sh 3-target dry-run, dtc dts/peridot.dts, hygiene zero binaries/CRLF, porting-record check)"
     },
     {
-      "name": "xnu-round-trip-d17ap",
-      "command": "git apply <86 D17AP patches> on xnu-12377.121.6 (ac9718fb1af6)",
-      "result": "86/86 patches applied with 0 failures; XNU_ARM64_16K_PAGES 4K/16K toggle preserved in BCM2837.h"
+      "name": "porting-record-diff",
+      "command": "python3 -B scripts/porting-record.py check --device . --base edec466af41e915a100d6736a958f06e080ca173",
+      "result": "PASS: all 3 Phase 3C-16 modified/added source files covered by porting.toml area paths (14 structured areas checked)"
     },
     {
-      "name": "xnu-round-trip-v57ap",
-      "command": "git apply <88 V57AP patches> on xnu-12377.121.6 (ac9718fb1af6)",
-      "result": "88/88 patches applied with 0 failures; bsd/kern/kern_exec.c, bsd/vm/vm_unix.c, osfmk/arm/pmap/pmap.c, osfmk/arm/pmap/pmap.h, osfmk/arm64/arm_vm_init.c, and osfmk/vm/vm_resident.c match live Phase 3C-15 V57AP tree byte-for-byte (0 B diff)"
-    },
-    {
-      "name": "c-cxx-abi-data-gates",
-      "command": "otool -l __DATA,__data audit + byte-for-byte source parity across 6 synced units",
-      "result": "PASS: PeridotIris.o=0 B, PeridotBaseband.o=0 B, PeridotMpss.o=0 B, PeridotGpuProbe.o=48 B, NativeAdrenoPublish.o=16 B, NativeLegacyDisplay.o=16 B, PeridotUsbSerial.o=8 B, BootWatchdogPolicy.o=200 B (all within limits)"
+      "name": "phase3c16-source-parity-and-abi",
+      "command": "byte-for-byte parity vs live V57AP tree + otool -l __DATA,__data check",
+      "result": "PASS: PeridotIris.cpp (200485 B, 1d0e43286398), PeridotIrisAbi.h (4468 B, 58399f54005c), PeridotVideoFixEarly.c (14943 B, b84578d10657) match live tree 0 B diff; PeridotIris.o __DATA,__data == 0 B; zero XNU patch changes since 26d9f00"
     },
     {
       "name": "double-deep-zero-binary-audit",
-      "command": "2x independent deep binary scans across working tree, git ls-files, and git object store",
-      "result": "0 compiled or precompiled executable binaries, object files, archives, disk images, or firmware blobs anywhere in repository"
+      "command": "2x independent deep binary scans across git ls-files and git object store",
+      "result": "0 compiled/precompiled binaries, objects, archives, disk images, or firmware blobs anywhere (1963 tracked files, 1912 history blobs); 0 NUL bytes in all 11 new Phase 3C-16 blobs (6 pre-existing upstream scripts/policies/*.bin fixtures unchanged)"
     }
   ]
 }

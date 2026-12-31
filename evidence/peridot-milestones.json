@@ -1,7 +1,7 @@
 {
   "device": "peridot",
   "soc": "SM8635",
-  "updated": "2026-12-30",
+  "updated": "2026-12-31",
   "targets": {
     "v57ap-16k": {
       "os_profile": "ios-27.0.1-24A446-v57ap",
@@ -98,13 +98,26 @@
             "PeridotIris.cpp: PeridotIrisCodecVp9, DECODE_ORDER_OUTPUT (0x0300015b), NO_OUTPUT handling, DROP_RESEED loop fix, stock 3-tier PLL0 clock ladder (1656 MHz / MVS0 552 MHz), removed per-frame dc civac",
             "PeridotAudioPlugIn.c: BuiltIn Speaker kObjDevice min buffer raised 256 -> 512 frames (Receiver & Mic stay 256); HALS_OverloadMessage=0 under sustained 4K60 VP9 (TSENS soc=69.6C)",
             "YouTube mobile 2K60 & 4K60 VP9 smooth, zero green lines, locked A/V sync (piqca +60.0/+37.0/+129.0 ms), clean speaker audio, IRIS-f393 stg=10 err=0 fsr=0/0 hw=2774, Bench Metal 36/36 / VP9 HW / AV1 -",
-            "92.26 MiB addon-free boot_a image (f531-16k-v57ap-p3c15-flashable-boot-92m.img) passed pre-flash fastboot boot (ADDON f=-1 wr=0, PERIDOT_F339_SLOT_OK: boot_a rc=2) and was flashed to boot_a (post-flash cold-boot confirmation pending)"
+            "92.26 MiB addon-free boot_a image (f531-16k-v57ap-p3c15-flashable-boot-92m.img) passed pre-flash fastboot boot (ADDON f=-1 wr=0, PERIDOT_F339_SLOT_OK: boot_a rc=2), flash, slide-to-power-off, and power-button cold boot (confirmed PASS 2026-12-31)"
+          ]
+        },
+        {
+          "phase": "Phase 3C-16 Build #6 (AV1 8/10-bit 4K VPU30 HW Decode & 92.26 MiB boot_a Image)",
+          "capture": "20261231-090226-211 / 20261231-090557-227 / 20261231-090727-187 (bringup) & 20261231-112600-583 (92.26 MiB pre-flash)",
+          "status": "hardware-verified",
+          "highlights": [
+            "PeridotIris.cpp / PeridotIrisAbi.h: kHfiBufHostCbNonSecurePixel=0x2000 for kHfiBufPartialData, OP_POINT=0, DRAP_CONFIG=0, persist=0x1c7800, initComvCap 15/16 yielding reusedInt=1 with __DATA,__data == 0 B",
+            "kits/peridot/tools/PeridotVideoFixEarly.c: generalized tail b <imm26> relocation + libSystem-only dlopen/dlsym hook_early_VTCopyAv1Caps exporting peridot_vfix_early_av1caps_active()",
+            "Bringup Build #6 verified YouTube 1080p/1440p/4K AV1 & VP9 smooth (VP9 1440p sub=1055/1055 reusedInt=1, AV1 1080p sub=339/339 reusedInt=1, AV1 720p reusedInt=1, IRIS-f393 stg=10 err=0 fsr=0/0 hw=1878, HALS_Overload=0, AMFI_reject=0); Build #5 (20261231-082316-688) also recorded hw=3978 and 1080p AV1 sub=1696/1696",
+            "UniXNU Bench AV1 SW proven to be upstream PiPiGaui/UniXNU-Bench frontend/js/detector.js bug (av01.0.08M.08 Level 4.0 @ 60 fps fails WebCore validateAV1PerLevelConstraints maxFramerate=30.0 and falls back to hardcoded 'sw')",
+            "Addon-free 92.26 MiB boot_a image (f531-16k-v57ap-p3c16-flashable-boot-92m.img) passed pre-flash FULL (ADDON f=-1 wr=0, PROBE16K 8/8, MEM sane=10030MiB, DO_IO frames=512, IRIS stg=4 ARMED, AMFI_reject=0), first boot, YouTube AV1 playback, slide-to-power-off, and unplugged cold boot (2 pre-UEFI-menu boot-log resets before 3rd boot OK; Image.gz-dtb byte-identical to Phase 3C-15)"
           ]
         }
       ],
       "open_items": [
-        "Post-flash confirmation of Phase 3C-15 92.26 MiB boot_a image (first boot, slide-to-power-off, and power-button cold boot)",
-        "Phase 3C-16: AV1 (av01) 8/10-bit VPU30 hardware video decode (stock SM8635 msm_video.ko confirms cliffs_vdec_*_av1 tables)",
+        "Observe intermittent pre-UEFI-menu boot-log reset on unplugged cold boot after slide-to-power-off (2 retries then 3rd boot OK; Image.gz-dtb byte-identical to 3C-15)",
+        "Optional dedicated captures: 10-bit AV1 playback and 3840x2160 AV1 UC open OK (seek past buffered 1440p VP9)",
+        "External NativeMetal (peridot-a735) local commit for Phase 3C-16 PeridotVideoFix.mm changes (not yet committed)",
         "Long-running LIVE GPU_IRQ tmo investigation (DPU_DB tmo=0, DISP_COPY giveup=0)",
         "Screen rotation half-frame transition frame"
       ]

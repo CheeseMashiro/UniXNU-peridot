@@ -6,7 +6,7 @@ on a single `main` branch.
 
 | Target | OS Profile | Page Size | Defconfig | Status |
 | --- | --- | --- | --- | --- |
-| **V57AP 16 KiB** (mainline) | `ios-27.0.1-24A446-v57ap` | 16 KiB | `configs/peridot_defconfig` | Phase 1-3C-15 hardware verified |
+| **V57AP 16 KiB** (mainline) | `ios-27.0.1-24A446-v57ap` | 16 KiB | `configs/peridot_defconfig` | Phase 1-3C-16 hardware verified |
 | D17AP 16 KiB (legacy) | `ios-27.0.1-24A446` | 16 KiB | `configs/peridot_d17ap_16k_defconfig` | Frozen baseline |
 | D17AP 4 KiB (backup) | `ios-27.0.1-24A446` | 4 KiB | `configs/peridot_d17ap_4k_defconfig` | Frozen backup |
 
@@ -16,8 +16,9 @@ on a single `main` branch.
 - **Phase 3A (`181037-812`)**: Clean 51-entry NGPU (`f530` Metal + native 16 KiB `PeridotAudio.driver`), speaker and keyboard click audio working, Settings opens cleanly.
 - **Phase 3B–3C-6 (`20261229-075838-065`)**: China Telecom `460-11` cellular data online (boot alert resolved), SM8635 `__ARM_AMP__=1` + `armcpu-edge=1` Edge scheduling (`soc=39.8°C`, `-794 mW`), GPU IRQ race fix (`tmo=0`) + 3-buffer `DPU_DB` async early-retire + persistent `/private/var/ngpu/air-cache`, `PeridotIris` IDR reseed (clean Safari H.264 video startup without grey flash), and `Cryptex1,AppOS` staging (`Settings -> Apps -> Safari` & Safari 120 Hz enabled).
 - **Phase 3C-7–3C-13**: Widgets (`sig=5`) & Wi-Fi scan cancel, `air-cache` `01777`, native V57AP Type-0 `bluetoothd` + AirPods Pro 3 audio/spatial audio/head tracking (`20261229-200456-447`), full 10 GiB physical RAM (`sane=9994..10030 MiB`), and 92.26 MiB `boot_a` image workflow.
-- **Phase 3C-14–3C-15 (`20261230-231803-318`, `20261230-233606-349`)**: 4K H.264/HEVC 8/10-bit & 4K60 VP9 HW decode (`PLL0 1656 MHz`, `IRIS-f393 stg=10 err=0 fsr=0/0 hw=2774`), locked A/V sync (`piqca +60.0/+37.0/+129.0 ms`), 512-frame BuiltIn Speaker buffer (`HALS_Overload=0`), `Metal 36/36 / VP9 HW / AV1 -`; 92.26 MiB `boot_a` passed pre-flash `fastboot boot` and is flashed awaiting cold-boot confirmation.
-- **Open items**: Post-flash cold-boot confirmation, Phase 3C-16 AV1 (`av01`) 8/10-bit VPU30 HW decode, rotation half-frame transition, and LIVE `GPU_IRQ tmo`.
+- **Phase 3C-14–3C-15 (`20261230-231803-318`, `20261230-233606-349`)**: 4K H.264/HEVC 8/10-bit & 4K60 VP9 HW decode (`PLL0 1656 MHz`, `IRIS-f393 stg=10 err=0 fsr=0/0 hw=2774`), locked A/V sync (`piqca +60.0/+37.0/+129.0 ms`), 512-frame BuiltIn Speaker buffer (`HALS_Overload=0`), `Metal 36/36 / VP9 HW / AV1 -`; 92.26 MiB `boot_a` passed pre-flash `fastboot boot`, flash, slide-to-power-off, and cold-boot confirmation (2026-12-31).
+- **Phase 3C-16 Build #6 (`20261231-090226-211`, `090557-227`, `090727-187`, `112600-583`)**: AV1 (`av01`) 8/10-bit 4K VPU30 HW decode (`kHfiBufHostCbNonSecurePixel=0x2000`, `OP_POINT=0`, `DRAP_CONFIG=0`, `persist=0x1c7800`, `initComvCap` `15/16` -> `reusedInt=1`) plus `kits/peridot/tools/PeridotVideoFixEarly.c` libSystem-only `VTCopyAV1DecoderCapabilitiesDictionary` tail-branch hook. YouTube 1080p/1440p/4K AV1 & VP9 smooth (`VP9 1440p 1055/1055`, `AV1 1080p 339/339`, `AV1 720p`, `IRIS-f393 stg=10 err=0 fsr=0/0 hw=1878`, `HALS_Overload=0`, `AMFI_reject=0`; UniXNU Bench `AV1 SW` confirmed as upstream `detector.js` `av01.0.08M.08` @ 60 fps bug). Addon-free 92.26 MiB `p3c16` `boot_a` image passed pre-flash FULL (`ADDON f=-1 wr=0`, `PROBE16K 8/8`, `MEM sane=10030MiB`, `DO_IO frames=512`), first boot, AV1 playback, slide-to-power-off, and unplugged cold boot.
+- **Open items**: Cold-boot intermittent pre-UEFI-menu boot-log reset observation (2 retries then 3rd boot OK; `Image.gz-dtb` byte-identical to 3C-15), optional 10-bit AV1 & `3840x2160` AV1 `UC open OK` dedicated capture, rotation half-frame transition, and LIVE `GPU_IRQ tmo`.
 
 ## Workflow
 

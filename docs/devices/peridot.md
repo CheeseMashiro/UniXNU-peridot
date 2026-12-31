@@ -35,13 +35,16 @@ This repository builds upon and references the following upstream open-source re
 
 ### UniXNU Core, SoC & Reference Ports
 
-- [`UniXNU/UniXNU`](https://github.com/UniXNU/UniXNU) — Core build driver, CLI, profiles, patch framework, and bilingual documentation site.
-- [`UniXNU/UniXNU-sm8550-common`](https://github.com/UniXNU/UniXNU-sm8550-common) — Shared SM8550/SM8635 SoC configuration, DTSI, and XNU patches.
-- [`UniXNU/UniXNU-fuxi`](https://github.com/UniXNU/UniXNU-fuxi) (`95e69e4`) — iOS 27.0.1 (`24A446`, V57AP) native 16 KiB reference port (ADT contract, `text_fixups`, `mav25` baseband properties, CI workflows, and `pre-push-check.py` structure).
+- [`UniXNU/UniXNU`](https://github.com/UniXNU/UniXNU) — Core build driver, CLI, profiles, patch framework, porting-record CI, and bilingual documentation site.
+- [`UniXNU/UniXNU-sm8550-common`](https://github.com/UniXNU/UniXNU-sm8550-common) (`a9f45dc`) — Shared SM8550/SM8635 SoC configuration, DTSI, and XNU patches.
+- [`UniXNU/UniXNU-fuxi`](https://github.com/UniXNU/UniXNU-fuxi) (`95e69e4`, `fuxi-window-memory-excluded-ranges.patch`) — iOS 27.0.1 (`24A446`, V57AP) native 16 KiB reference port (ADT contract, `text_fixups`, `mav25` baseband properties, full-RAM excluded ranges, CI workflows, and `pre-push-check.py` structure).
 - [`UniXNU/XnuPrelink`](https://github.com/UniXNU/XnuPrelink) (`0ac4483`) — Kernelcache fileset prelink tool and V57AP/D17AP symbol fixtures.
+- [`UniXNU/NativeMetal`](https://github.com/UniXNU/NativeMetal) (`2ff51c4`, PR #138/#144/#145/#153/#155) — External Adreno 7xx Metal userland driver and VideoToolbox/XR10 bring-up base (Phase 3C-14..3C-16, built out-of-tree).
+- [`UniXNU/DarwinBoot`](https://github.com/UniXNU/DarwinBoot) — UEFI Darwin payload loader (upstream high-bank full-RAM support integrated in Phase 3C-12).
+- [`UniXNU/QcaBluetooth`](https://github.com/UniXNU/QcaBluetooth) — Qualcomm Type-0 Bluetooth userland transport (`QcaBTType0.dylib`, Phase 3C-11..3C-13, built out-of-tree).
 - UniXNU component repositories referenced in `components.toml`:
   [`AdrenoFirmware`](https://github.com/UniXNU/AdrenoFirmware),
-  [`AdrenoMetal`](https://github.com/UniXNU/AdrenoMetal) / `NativeMetal`,
+  [`AdrenoMetal`](https://github.com/UniXNU/AdrenoMetal),
   [`AdrenoPM4`](https://github.com/UniXNU/AdrenoPM4),
   [`AirNir`](https://github.com/UniXNU/AirNir),
   [`AppleKeyStoreState`](https://github.com/UniXNU/AppleKeyStoreState),
@@ -63,22 +66,24 @@ This repository builds upon and references the following upstream open-source re
   [`VirtioMmioBlock`](https://github.com/UniXNU/VirtioMmioBlock),
   [`VirtioMmioConsole`](https://github.com/UniXNU/VirtioMmioConsole).
 
-### Peridot Community & Driver References
+### Peridot Community, GPU Compiler & Verification References
 
 - [`hoshikv/UniXNU-peridot`](https://github.com/hoshikv/UniXNU-peridot) (`110dfa9`) — Initial `peridot` 4 KiB bring-up base.
 - [`wzy114514sb/UniXNU-peridot`](https://github.com/wzy114514sb/UniXNU-peridot) & [`kvfsrl/UniXNU-peridot`](https://github.com/kvfsrl/UniXNU-peridot) — Community `peridot` board references.
 - [`Allenwdk/NativeAdreno`](https://github.com/Allenwdk/NativeAdreno) — Adreno kernel driver reference in `components.toml`.
-- [`ONLYA/corecrypto-2023`](https://github.com/ONLYA/corecrypto-2023) — Kernel corecrypto reference in `feeds.toml`.
+- [`ONLYA/corecrypto-2023`](https://github.com/ONLYA/corecrypto-2023) (`11fba65`) — Kernel corecrypto reference in `feeds.toml`.
+- [`mesa/mesa`](https://gitlab.freedesktop.org/mesa/mesa) — Mesa3D / Freedreno (`ir3`, `nir`, `freedreno`) shader compiler libraries linked out-of-tree when building `NativeMetal` for Adreno 735.
+- [`PiPiGaui/UniXNU-Bench`](https://github.com/PiPiGaui/UniXNU-Bench) — Metal 36/36 & hardware video codec runtime verification benchmark used across Phase 3C-14..3C-16.
 
 ### UEFI & Apple Open Source References
 
 - [`Project-Silicium/Mu-Silicium`](https://github.com/Project-Silicium/Mu-Silicium) (`30cadfb`) — UEFI platform firmware base for `peridot`.
-- [`microsoft/mu_basecore`](https://github.com/microsoft/mu_basecore) — EDK2 / Project Mu core in `feeds.toml`.
-- Apple OSS Distributions (`apple-oss-distributions`):
-  [`xnu`](https://github.com/apple-oss-distributions/xnu),
-  [`libplatform`](https://github.com/apple-oss-distributions/libplatform),
-  [`libdispatch`](https://github.com/apple-oss-distributions/libdispatch),
-  [`AvailabilityVersions`](https://github.com/apple-oss-distributions/AvailabilityVersions),
-  [`libpthread`](https://github.com/apple-oss-distributions/libpthread),
-  [`IOStorageFamily`](https://github.com/apple-oss-distributions/IOStorageFamily),
+- [`microsoft/mu_basecore`](https://github.com/microsoft/mu_basecore) (`release/202608`, `cfb9372`) — EDK2 / Project Mu core in `feeds.toml`.
+- Apple OSS Distributions (`apple-oss-distributions`, pinned in `feeds.toml`):
+  [`xnu`](https://github.com/apple-oss-distributions/xnu) (`xnu-10063.141.1` / `d8b8029`),
+  [`libplatform`](https://github.com/apple-oss-distributions/libplatform) (`375.120.2`),
+  [`libdispatch`](https://github.com/apple-oss-distributions/libdispatch) (`1542.100.32`),
+  [`AvailabilityVersions`](https://github.com/apple-oss-distributions/AvailabilityVersions) (`157.2`),
+  [`libpthread`](https://github.com/apple-oss-distributions/libpthread) (`539.100.4`),
+  [`IOStorageFamily`](https://github.com/apple-oss-distributions/IOStorageFamily) (`337.100.1`),
   [`IOHIDFamily`](https://github.com/apple-oss-distributions/IOHIDFamily).

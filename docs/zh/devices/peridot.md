@@ -34,13 +34,16 @@ scripts/package.sh --os ios-27.0.1-24A446 --page-size 4k --dry-run
 
 ### UniXNU 核心、SoC 与参考移植
 
-- [`UniXNU/UniXNU`](https://github.com/UniXNU/UniXNU) — 核心构建驱动、CLI、配置 Profile、补丁框架与双语文档站。
-- [`UniXNU/UniXNU-sm8550-common`](https://github.com/UniXNU/UniXNU-sm8550-common) — 共享 SM8550/SM8635 SoC 配置、DTSI 与 XNU 补丁。
-- [`UniXNU/UniXNU-fuxi`](https://github.com/UniXNU/UniXNU-fuxi)（`95e69e4`）— iOS 27.0.1（`24A446`, V57AP）原生 16 KiB 参考移植（ADT 约束、`text_fixups`、`mav25` 基带属性、CI 工作流及 `pre-push-check.py` 结构）。
+- [`UniXNU/UniXNU`](https://github.com/UniXNU/UniXNU) — 核心构建驱动、CLI、配置 Profile、补丁框架、porting-record CI 与双语文档站。
+- [`UniXNU/UniXNU-sm8550-common`](https://github.com/UniXNU/UniXNU-sm8550-common)（`a9f45dc`）— 共享 SM8550/SM8635 SoC 配置、DTSI 与 XNU 补丁。
+- [`UniXNU/UniXNU-fuxi`](https://github.com/UniXNU/UniXNU-fuxi)（`95e69e4`、`fuxi-window-memory-excluded-ranges.patch`）— iOS 27.0.1（`24A446`, V57AP）原生 16 KiB 参考移植（ADT 约束、`text_fixups`、`mav25` 基带属性、全量内存排除范围、CI 工作流及 `pre-push-check.py` 结构）。
 - [`UniXNU/XnuPrelink`](https://github.com/UniXNU/XnuPrelink)（`0ac4483`）— kernelcache fileset 预链接工具及 V57AP/D17AP 符号 fixtures。
+- [`UniXNU/NativeMetal`](https://github.com/UniXNU/NativeMetal)（`2ff51c4`，PR #138/#144/#145/#153/#155）— 外部 Adreno 7xx Metal 用户态驱动与 VideoToolbox/XR10 适配基线（Phase 3C-14..3C-16，仓外构建）。
+- [`UniXNU/DarwinBoot`](https://github.com/UniXNU/DarwinBoot) — UEFI Darwin payload 引导器（Phase 3C-12 同步上游高端全量物理内存支持）。
+- [`UniXNU/QcaBluetooth`](https://github.com/UniXNU/QcaBluetooth) — 高通 Type-0 蓝牙用户态传输层（`QcaBTType0.dylib`，Phase 3C-11..3C-13，仓外构建）。
 - `components.toml` 引用的 UniXNU 组件仓库：
   [`AdrenoFirmware`](https://github.com/UniXNU/AdrenoFirmware)、
-  [`AdrenoMetal`](https://github.com/UniXNU/AdrenoMetal) / `NativeMetal`、
+  [`AdrenoMetal`](https://github.com/UniXNU/AdrenoMetal)、
   [`AdrenoPM4`](https://github.com/UniXNU/AdrenoPM4)、
   [`AirNir`](https://github.com/UniXNU/AirNir)、
   [`AppleKeyStoreState`](https://github.com/UniXNU/AppleKeyStoreState)、
@@ -62,22 +65,24 @@ scripts/package.sh --os ios-27.0.1-24A446 --page-size 4k --dry-run
   [`VirtioMmioBlock`](https://github.com/UniXNU/VirtioMmioBlock)、
   [`VirtioMmioConsole`](https://github.com/UniXNU/VirtioMmioConsole)。
 
-### Peridot 社区与驱动参考
+### Peridot 社区、GPU 编译器与验证工具参考
 
 - [`hoshikv/UniXNU-peridot`](https://github.com/hoshikv/UniXNU-peridot)（`110dfa9`）— 初始 `peridot` 4 KiB 适配基线。
 - [`wzy114514sb/UniXNU-peridot`](https://github.com/wzy114514sb/UniXNU-peridot) 与 [`kvfsrl/UniXNU-peridot`](https://github.com/kvfsrl/UniXNU-peridot) — 社区 `peridot` 板级参考。
 - [`Allenwdk/NativeAdreno`](https://github.com/Allenwdk/NativeAdreno) — `components.toml` 引用的 Adreno 内核驱动参考。
-- [`ONLYA/corecrypto-2023`](https://github.com/ONLYA/corecrypto-2023) — `feeds.toml` 引用的内核 corecrypto 参考。
+- [`ONLYA/corecrypto-2023`](https://github.com/ONLYA/corecrypto-2023)（`11fba65`）— `feeds.toml` 引用的内核 corecrypto 参考。
+- [`mesa/mesa`](https://gitlab.freedesktop.org/mesa/mesa) — Mesa3D / Freedreno（`ir3`、`nir`、`freedreno`）着色器编译库（仓外构建 Adreno 735 `NativeMetal` 时链接）。
+- [`PiPiGaui/UniXNU-Bench`](https://github.com/PiPiGaui/UniXNU-Bench) — Phase 3C-14..3C-16 实机使用的 Metal 36/36 与视频硬解检测基准。
 
 ### UEFI 与 Apple 开源参考
 
 - [`Project-Silicium/Mu-Silicium`](https://github.com/Project-Silicium/Mu-Silicium)（`30cadfb`）— `peridot` UEFI 平台固件基线。
-- [`microsoft/mu_basecore`](https://github.com/microsoft/mu_basecore) — `feeds.toml` 引用的 EDK2 / Project Mu 核心。
-- Apple OSS Distributions（`apple-oss-distributions`）：
-  [`xnu`](https://github.com/apple-oss-distributions/xnu)、
-  [`libplatform`](https://github.com/apple-oss-distributions/libplatform)、
-  [`libdispatch`](https://github.com/apple-oss-distributions/libdispatch)、
-  [`AvailabilityVersions`](https://github.com/apple-oss-distributions/AvailabilityVersions)、
-  [`libpthread`](https://github.com/apple-oss-distributions/libpthread)、
-  [`IOStorageFamily`](https://github.com/apple-oss-distributions/IOStorageFamily)、
+- [`microsoft/mu_basecore`](https://github.com/microsoft/mu_basecore)（`release/202608`，`cfb9372`）— `feeds.toml` 引用的 EDK2 / Project Mu 核心。
+- Apple OSS Distributions（`apple-oss-distributions`，固定版本见 `feeds.toml`）：
+  [`xnu`](https://github.com/apple-oss-distributions/xnu)（`xnu-10063.141.1` / `d8b8029`）、
+  [`libplatform`](https://github.com/apple-oss-distributions/libplatform)（`375.120.2`）、
+  [`libdispatch`](https://github.com/apple-oss-distributions/libdispatch)（`1542.100.32`）、
+  [`AvailabilityVersions`](https://github.com/apple-oss-distributions/AvailabilityVersions)（`157.2`）、
+  [`libpthread`](https://github.com/apple-oss-distributions/libpthread)（`539.100.4`）、
+  [`IOStorageFamily`](https://github.com/apple-oss-distributions/IOStorageFamily)（`337.100.1`）、
   [`IOHIDFamily`](https://github.com/apple-oss-distributions/IOHIDFamily)。

@@ -218,8 +218,14 @@ constexpr uint32_t kHfiPropDecStartFromRapFrame = 0x03000169u;
 constexpr uint32_t kHfiPropNoOutput           = 0x0300016au;
 constexpr uint32_t kHfiPropWorstCompRatio     = 0x03000174u;
 constexpr uint32_t kHfiPropWorstComplexFactor = 0x03000175u;
-constexpr uint32_t kHfiPropOpbEnable          = 0x03000184u;
-constexpr uint32_t kHfiPropComvBufCount       = 0x03000193u;
+constexpr uint32_t kHfiPropAv1FilmGrainPresent  = 0x03000180u;
+constexpr uint32_t kHfiPropAv1SuperblockEnabled = 0x03000181u;
+constexpr uint32_t kHfiPropAv1OpPoint           = 0x03000182u;
+constexpr uint32_t kHfiPropAv1DrapConfig        = 0x03000189u;
+constexpr uint32_t kHfiPropOpbEnable            = 0x03000184u;
+[[maybe_unused]] constexpr uint32_t kHfiPropAv1TileRowsCols      = 0x03000187u;
+constexpr uint32_t kHfiPropComvBufCount         = 0x03000193u;
+[[maybe_unused]] constexpr uint32_t kHfiPropAv1NonUniformTile    = 0x03000197u;
 
 constexpr uint32_t kHfiSessErrBegin           = 0x04000000u;
 constexpr uint32_t kHfiSessErrEnd             = 0x04ffffffu;
@@ -249,12 +255,14 @@ constexpr uint32_t kHfiColorFmtNv12           = 1u;
 constexpr uint32_t kHfiBitDepth8              = (8u << 16) | 8u;
 constexpr uint32_t kHfiCodecDecodeHevc        = 3u;
 constexpr uint32_t kHfiCodecDecodeVp9         = 5u;
+constexpr uint32_t kHfiCodecDecodeAv1         = 7u;
 constexpr uint32_t kHfiColorFmtP010           = 3u;
 constexpr uint32_t kHfiBitDepth10             = (10u << 16) | 10u;
 constexpr uint32_t kHfiPropTier               = 0x03000109u;
 
 constexpr uint32_t kHfiBufBitstream           = 1u;
 constexpr uint32_t kHfiBufRaw                 = 2u;
+constexpr uint32_t kHfiBufPartialData         = 5u;
 constexpr uint32_t kHfiBufDpb                 = 6u;
 constexpr uint32_t kHfiBufBin                 = 7u;
 constexpr uint32_t kHfiBufLine                = 8u;
@@ -264,6 +272,7 @@ constexpr uint32_t kHfiBufPersist             = 12u;
 
 constexpr uint32_t kHfiBufHostFlagRelease     = 0x00000001u;
 constexpr uint32_t kHfiBufHostCbNonSecure     = 0x00000200u;
+constexpr uint32_t kHfiBufHostCbNonSecurePixel = 0x00002000u;
 constexpr uint32_t kHfiBufFwFlagReleaseDone   = 0x00000001u;
 
 constexpr uint32_t kHfiHostFlagNone           = 0u;
@@ -391,6 +400,8 @@ struct IrisPscParams {
     uint32_t signalColorInfo;
     uint32_t maxReorderFrames;
     uint32_t tier;
+    uint32_t av1FilmGrain;
+    uint32_t av1Superblock;
 };
 
 struct IrisSessionState {
@@ -517,6 +528,8 @@ struct IrisUserSession {
     IrisDmaBuf bComvOld;
     IrisDmaBuf bNonComvOld;
     IrisDmaBuf bLineOld;
+    IrisDmaBuf bPartialData;    // Pixel SMMU bank (MSM_VIDC_BUF_PARTIAL_DATA -> region 2)
+    IrisDmaBuf bPartialDataOld;
 
     // NS input bitstream ring (SID 0x1940)
     IrisDmaBuf inBufs[kUserInSlots];
@@ -1835,7 +1848,46 @@ bool annexBHasIdr(const uint8_t *buf, uint32_t len) {
     return false;
 }
 
+bool av1ObuHasRap(const uint8_t *buf, uint32_t len) {
+    if (!buf || len < 2u) return false;
+    uint32_t pos = 0u;
+    uint32_t lim = (len < 4096u) ? len : 4096u;
+    for (uint32_t n = 0u; n < 32u && pos < lim; ++n) {
+        uint8_t hdr = buf[pos++];
+        if ((hdr & 0x80u) != 0u) break;
+        uint32_t obuType = (hdr >> 3) & 0x0Fu;
+        bool hasExt  = ((hdr >> 2) & 1u) != 0u;
+        bool hasSize = ((hdr >> 1) & 1u) != 0u;
+        if (hasExt) {
+            if (pos >= len) break;
+            pos++;
+        }
+        uint64_t obuSize = 0ull;
+        if (hasSize) {
+            bool ok = false;
+            for (uint32_t k = 0u; k < 8u && pos < len; ++k) {
+                uint8_t b = buf[pos++];
+                obuSize |= (uint64_t)(b & 0x7Fu) << (k * 7u);
+                if ((b & 0x80u) == 0u) { ok = true; break; }
+            }
+            if (!ok || obuSize > (uint64_t)(len - pos)) break;
+        } else {
+            obuSize = (uint64_t)(len - pos);
+        }
+        if (obuType == 1u) return true; // OBU_SEQUENCE_HEADER
+        if ((obuType == 3u || obuType == 6u) && obuSize >= 1ull && pos < len) {
+            uint8_t fb = buf[pos];
+            if ((fb & 0x80u) == 0u && ((fb >> 5) & 3u) == 0u) return true; // KEY_FRAME
+        }
+        pos += (uint32_t)obuSize;
+    }
+    return false;
+}
+
 bool annexBHasRap(const uint8_t *buf, uint32_t len, uint32_t codec) {
+    if (codec == PeridotIrisCodecAv1) {
+        return av1ObuHasRap(buf, len);
+    }
     if (codec == PeridotIrisCodecVp9) {
         if (!buf || len < 1u) return false;
         const uint32_t frameMarker = (buf[0] >> 6) & 3u;
@@ -1942,7 +1994,11 @@ void processMsgQueue(IrisState *s) {
                     logf("[iris] UC sess=0x%x SESS_ERROR pkt=0x%08x port=%u\n", us->sessionId, pkt->type, pkt->port);
                     us->sessErr = pkt->type;
                 } else if (pkt->type == kHfiCmdStart) {
-                    if (!(pkt->flags & kHfiFwFlagSuccess)) us->sessErr = 0x1002u;
+                    if (!(pkt->flags & kHfiFwFlagSuccess)) {
+                        logf("[iris] UC sess=0x%x START_FAIL port=%u flg=0x%x pinfo=0x%x sz=%u p0=0x%x p1=0x%x\n",
+                             us->sessionId, pkt->port, pkt->flags, pkt->payload_info, pkt->size, p0, p1);
+                        us->sessErr = 0x1002u;
+                    }
                     else if (pkt->port == kHfiPortBitstream) us->startInDone = 1u;
                     else if (pkt->port == kHfiPortRaw) us->startOutDone = 1u;
                 } else if (pkt->type == kHfiCmdStop) {
@@ -1981,6 +2037,10 @@ void processMsgQueue(IrisState *s) {
                     us->psc.level = p0;
                 } else if (pkt->type == kHfiPropTier && payLen >= 4u) {
                     us->psc.tier = p0;
+                } else if (pkt->type == kHfiPropAv1FilmGrainPresent && payLen >= 4u) {
+                    us->psc.av1FilmGrain = p0;
+                } else if (pkt->type == kHfiPropAv1SuperblockEnabled && payLen >= 4u) {
+                    us->psc.av1Superblock = p0;
                 } else if (pkt->type == kHfiPropSignalColorInfo && payLen >= 4u) {
                     us->psc.signalColorInfo = p0;
                 } else if (pkt->type == kHfiPropMaxReorderFrames && payLen >= 4u) {
@@ -2387,31 +2447,175 @@ uint32_t calcVp9LineSize(uint32_t w, uint32_t h) {
 }
 
 // ---- codec-dispatching wrappers (AVC path is byte-for-byte the old formulas) ----
+
+// ---- AV1 buffer size formulas (disassembled from stock cliffs msm_video.ko *_iris33; 2 VPP pipes) ----
+uint32_t calcAv1PersistSize() {
+    return 0x1c7800u; // 1,865,728 B (DRAP=0; 16K-aligned to 0x1cc000)
+}
+uint32_t calcAv1BinSize(uint32_t w, uint32_t h) {
+    uint32_t mbArea = alignUp32(w, 16u) * alignUp32(h, 16u);
+    uint32_t base = (mbArea <= 0xe6000u) ? 0x2b2000u : ((mbArea * 3u) & 0x7fffff00u);
+    uint32_t perPipe = ((base / kIrisNumVppPipes) + 0xffu) & 0x7fffff00u;
+    return (perPipe * kIrisNumVppPipes) << 1;
+}
+uint32_t calcAv1NumComv(uint32_t w, uint32_t h, uint32_t dpbCnt) {
+    bool gt4k = ((uint64_t)w * (uint64_t)h > 4096ull * 2176ull) || (w > 4096u) || (h > 4096u);
+    return dpbCnt + (gt4k ? 3u : 7u);
+}
+uint32_t calcAv1ComvSize(uint32_t w, uint32_t h, uint32_t numComv) {
+    uint32_t s64  = (((w + 63u) >> 6) * 512u) * ((h + 63u) >> 6);
+    uint32_t s128 = ((w + 127u) >> 7) * ((h + 127u) >> 7) * 2816u;
+    return ((s64 > s128) ? s64 : s128) * numComv * 2u;
+}
+uint32_t calcAv1LineSize(uint32_t w, uint32_t h) {
+    // Exact 32-bit unsigned mirror of msm_vidc_decoder_line_size_iris33 (0x1258..0x143c)
+    const uint32_t w21 = kIrisNumVppPipes;
+    uint32_t w8 = w, w9 = h;
+    uint32_t w16 = w9 + 0x7fu;
+    uint32_t w0 = w16 & 0xffffff80u;
+    uint32_t w11 = w8 + 0x3fu;
+    uint32_t w1 = w0 >> 6;
+    uint32_t w2 = w0 >> 1;
+    uint32_t w4 = w0 + (w0 >> 2);
+    w0 = w2 + (w0 >> 3);
+    uint32_t w14 = w11 >> 6;
+    w0 = w0 + w4;
+    w2 = w1 * 12u + w2;
+    w0 = w0 << 5;
+    uint32_t w17 = w14 + (w14 << 2);
+    w0 = w0 + (w4 << 6);
+    w16 = w17 << 8;
+    w17 = (w17 & 0xffffffu) << 5;
+    w2 = w2 * 0x50u + w0;
+    w17 = w17 + 0xffu;
+    w1 = w1 * 0x30u + w4;
+    w0 = w17 & 0x3fffff00u;
+    w17 = w2 + 0xe0u;
+    uint32_t w3 = w9 + 0x1fu;
+    w2 = w1 + 0xffu;
+    w1 = w9 + 0x3fu;
+    w3 = (w3 >> 1) & 0x7ffffff0u;
+    w4 = (w1 >> 2) & 0x3ffffff0u;
+    uint32_t w5 = (w9 + 0xfu) & 0xfffffff0u;
+    w3 = (w3 > w4) ? w3 : w4;
+    w4 = (w8 + 0x1fu) >> 5;
+    w3 = (w5 > w3) ? w5 : w3;
+    w4 = (w4 + (w4 << 1)) << 6;
+    w5 = (w14 + (w14 << 1)) << 7;
+    uint32_t w7 = w8 + 0xbfu;
+    w4 = (w4 > w5) ? w4 : w5;
+    w5 = (w8 + 0xfu) >> 4;
+    w7 = (uint32_t)(((uint64_t)w7 * 0xaaaaaaabull) >> 39);
+    uint32_t w15 = w8 + 0x7fu;
+    w9 = (w9 + 7u) & 0xfffffff8u;
+    w5 = (w5 + (w5 << 1)) << 5;
+    uint32_t w13 = w15 & 0xffffff80u;
+    w4 = (w5 > w4) ? w5 : w4;
+    w7 = w7 + (w7 << 1);
+    w5 = w7 << 8;
+    w15 = w15 >> 7;
+    w5 = (uint32_t)(((uint64_t)w5 * 0xaaaaaaabull) >> 33);
+    w15 = (w15 + (w15 << 3)) << 8;
+    uint32_t w6 = w8 << 1;
+    w5 = (w5 + 0xffu) & 0xffffff00u;
+    w15 = (w16 > w15) ? w16 : w15;
+    w5 = w5 | 0x20u;
+    w16 = (w1 << 1) & 0xffffff80u;
+    uint64_t x1 = ((uint64_t)w5 * 0xaaaaaaabull) >> 32;
+    w5 = w9 << 6;
+    w11 = w13 >> 1;
+    w6 = (w6 + 0xeu) & 0xfffffff0u;
+    w14 = w16 * w14 + 0xffu;
+    w16 = (uint32_t)(x1 >> 5);
+    uint32_t w10 = w13 * 0x14u + w5;
+    w6 = (w6 + 0xffu) & 0xffffff00u;
+    w13 = 0x3f00u + (w13 << 3);
+    w16 = 0x3f00u + (w16 << 8);
+    w10 = w11 * 0x18u + w10;
+    uint32_t w12 = (w13 > w16) ? w13 : w16;
+    w3 = (w3 + 0xffu) & 0xffffff00u;
+    w10 = w10 + w15;
+    w13 = w6 + w0;
+    w2 = w2 & 0xffffff00u;
+    w4 = (w4 + 0xffu) & 0xffffff00u;
+    w11 = w14 & 0xffffff00u;
+    w10 = w10 + w13;
+    w8 = ((w8 << 3) + 0xf8u) & 0xffffff00u;
+    w17 = w17 & 0xffffff00u;
+    w14 = w2 + w3;
+    w10 = w10 + w11;
+    w13 = w14 + w17;
+    w10 = w10 + w4;
+    w10 = w10 + w12;
+    w8 = w8 + 0x1f00u;
+    w9 = w9 << 5;
+    w10 = w13 * w21 + w10;
+    w8 = (w8 > w9) ? w8 : w9;
+    w9 = (w10 + 0xffu) & 0xffffff00u;
+    w8 = w5 + (w8 << 1);
+    return w8 + w9;
+}
+uint32_t calcAv1PartialDataSize(uint32_t w, uint32_t h) {
+    // Exact mirror of msm_vidc_decoder_partial_data_size_iris33 (max of UBWC NV12 & TP10)
+    uint32_t yStrNv12   = alignUp32(w, 128u);
+    uint32_t yScanNv12  = alignUp32(h, 32u);
+    uint32_t uvScanNv12 = alignUp32((h + 1u) >> 1, 32u);
+    uint32_t yMetaSNv12 = alignUp32((w + 31u) >> 5, 64u);
+    uint32_t yMetaHNv12 = alignUp32((h + 7u) >> 3, 16u);
+    uint32_t uvMetaSNv12 = alignUp32((((w + 1u) >> 1) + 15u) >> 4, 64u);
+    uint32_t uvMetaHNv12 = alignUp32((((h + 1u) >> 1) + 7u) >> 3, 16u);
+    uint32_t szNv12 = yStrNv12 * (yScanNv12 + uvScanNv12)
+                    + alignUp32(yMetaSNv12 * yMetaHNv12, 4096u)
+                    + alignUp32(uvMetaSNv12 * uvMetaHNv12, 4096u);
+
+    uint32_t yStrTp10   = alignUp32(((w + 191u) / 192u) * 256u, 256u);
+    uint32_t yScanTp10  = alignUp32(h, 16u);
+    uint32_t uvScanTp10 = alignUp32((h + 1u) >> 1, 16u);
+    uint32_t yMetaSTp10 = alignUp32((w + 47u) / 48u, 64u);
+    uint32_t yMetaHTp10 = alignUp32((h + 3u) >> 2, 16u);
+    uint32_t uvMetaSTp10 = alignUp32((((w + 1u) >> 1) + 23u) / 24u, 64u);
+    uint32_t uvMetaHTp10 = alignUp32((((h + 1u) >> 1) + 3u) >> 2, 16u);
+    uint32_t szTp10 = yStrTp10 * (yScanTp10 + uvScanTp10)
+                    + alignUp32(yMetaSTp10 * yMetaHTp10, 4096u)
+                    + alignUp32(uvMetaSTp10 * uvMetaHTp10, 4096u);
+    return (szNv12 > szTp10) ? szNv12 : szTp10;
+}
+
 uint32_t calcSessionPersistSize(uint32_t codec) {
+    if (codec == PeridotIrisCodecAv1)  return calcAv1PersistSize();
     if (codec == PeridotIrisCodecVp9)  return calcVp9PersistSize();
     if (codec == PeridotIrisCodecHevc) return calcHevcPersistSize();
     return calcH264PersistSize();
 }
 uint32_t calcSessionBinSize(uint32_t codec, uint32_t w, uint32_t h, bool is10Bit) {
+    if (codec == PeridotIrisCodecAv1)  return calcAv1BinSize(w, h);
     if (codec == PeridotIrisCodecVp9)  return calcVp9BinSize(w, h);
     if (codec == PeridotIrisCodecHevc) return calcHevcBinSize(w, h, is10Bit);
     return calcH264BinSize(w, h);
 }
 uint32_t calcSessionComvSize(uint32_t codec, uint32_t w, uint32_t h, uint32_t cnt) {
+    if (codec == PeridotIrisCodecAv1)  return calcAv1ComvSize(w, h, cnt);
     if (codec == PeridotIrisCodecVp9)  return 0u;
     if (codec == PeridotIrisCodecHevc) return calcHevcComvSize(w, h, cnt);
     return calcH264ComvSize(w, h, cnt);
 }
 uint32_t calcSessionNonComvSize(uint32_t codec, uint32_t w, uint32_t h) {
+    if (codec == PeridotIrisCodecAv1)  return 0u;
     if (codec == PeridotIrisCodecVp9)  return 0u;
     if (codec == PeridotIrisCodecHevc) return calcHevcNonComvSize(w, h);
     return calcH264NonComvSize(h);
 }
 uint32_t calcSessionLineSize(uint32_t codec, uint32_t w, uint32_t h) {
+    if (codec == PeridotIrisCodecAv1)  return calcAv1LineSize(w, h);
     if (codec == PeridotIrisCodecVp9)  return calcVp9LineSize(w, h);
     if (codec == PeridotIrisCodecHevc) return calcHevcLineSize(w, h);
     return calcH264LineSize(w, h, true);
 }
+uint32_t calcSessionPartialDataSize(uint32_t codec, uint32_t w, uint32_t h) {
+    if (codec == PeridotIrisCodecAv1)  return calcAv1PartialDataSize(w, h);
+    return 0u;
+}
+
 uint32_t calcSessionDpbSize(uint32_t w, uint32_t h, bool is10Bit) {
     return is10Bit ? calcUbwcTp10Size(w, h) : calcUbwcNv12Size(w, h);
 }
@@ -2452,7 +2656,8 @@ bool hfiQueueBuf(IrisState *s, uint32_t sessId, uint32_t bufType, uint32_t port,
     hb.data_offset  = 0u;
     hb.data_size    = dataSize;
     hb.timestamp    = ts;
-    hb.flags        = kHfiBufHostCbNonSecure;
+    const uint32_t cbFlag = (bufType == kHfiBufPartialData) ? kHfiBufHostCbNonSecurePixel : kHfiBufHostCbNonSecure;
+    hb.flags        = cbFlag;
     return hfiSendSingle(s, sessId, kHfiCmdBuffer, kHfiHostFlagIntrReq,
                          kHfiPayloadStructure, port, &hb, sizeof(hb));
 }
@@ -2466,7 +2671,8 @@ bool hfiReleaseBuf(IrisState *s, uint32_t sessId, uint32_t bufType, uint32_t por
     hb.base_address = (uint64_t)iova;
     hb.addr_offset  = 0u;
     hb.buffer_size  = bufSize;
-    hb.flags        = kHfiBufHostCbNonSecure | kHfiBufHostFlagRelease;
+    const uint32_t cbFlag = (bufType == kHfiBufPartialData) ? kHfiBufHostCbNonSecurePixel : kHfiBufHostCbNonSecure;
+    hb.flags        = cbFlag | kHfiBufHostFlagRelease;
     return hfiSendSingle(s, sessId, kHfiCmdBuffer, kHfiHostFlagRespReq | kHfiHostFlagIntrReq,
                          kHfiPayloadStructure, port, &hb, sizeof(hb));
 }
@@ -3169,10 +3375,12 @@ void destroyUserSessionLocked(IrisState *s, IrisUserSession *us) {
     freeDmaBuf(s, us->bNonComv);
     freeDmaBuf(s, us->bComv);
     freeDmaBuf(s, us->bBin);
+    freeDmaBuf(s, us->bPartialData);
     freeDmaBuf(s, us->bLineOld);
     freeDmaBuf(s, us->bNonComvOld);
     freeDmaBuf(s, us->bComvOld);
     freeDmaBuf(s, us->bBinOld);
+    freeDmaBuf(s, us->bPartialDataOld);
     freeDmaBuf(s, us->bPersist);
     if (us->lastIdrBuf && us->lastIdrCap > 0u) {
         IOFreeData(us->lastIdrBuf, us->lastIdrCap);
@@ -3234,48 +3442,63 @@ int32_t userStartRawAfterPscLocked(IrisState *s, IrisUserSession *us) {
     // 1. Reuse init NS internal buffers when resolution & COMV capacity already suffice;
     //    otherwise wait for all 4 RELEASE_DONE ACKs before queuing resized buffers!
     const bool isVp9 = (us->codec == PeridotIrisCodecVp9);
-    const bool reuseInt = (decW <= us->initW && decH <= us->initH && (isVp9 || dpbCnt <= us->comvCap) &&
-                           us->bBin.iova && (isVp9 || (us->bComv.iova && us->bNonComv.iova)) && us->bLine.iova);
+    const bool isAv1 = (us->codec == PeridotIrisCodecAv1);
+    const uint32_t needComv = isAv1 ? calcAv1NumComv(decW, decH, dpbCnt) : dpbCnt;
+    const bool reuseInt = (decW <= us->initW && decH <= us->initH && (isVp9 || needComv <= us->comvCap) &&
+                           us->bBin.iova && (isVp9 || us->bComv.iova) && (isVp9 || isAv1 || us->bNonComv.iova) &&
+                           (!isAv1 || us->bPartialData.iova) && us->bLine.iova);
     if (!reuseInt) {
-        const uint32_t wantRel = isVp9 ? 2u : 4u;
+        const uint32_t wantRel = isVp9 ? 2u : 4u; // AV1: BIN + COMV + LINE + PARTIAL_DATA
         us->relBufDoneCnt = 0u;
         hfiReleaseBuf(s, sid, kHfiBufBin,     kHfiPortBitstream, 0u, us->bBin.iova,     us->bBin.size);
         if (!isVp9) {
-            hfiReleaseBuf(s, sid, kHfiBufComv,    kHfiPortBitstream, 0u, us->bComv.iova,    us->bComv.size);
-            hfiReleaseBuf(s, sid, kHfiBufNonComv, kHfiPortBitstream, 0u, us->bNonComv.iova, us->bNonComv.size);
+            hfiReleaseBuf(s, sid, kHfiBufComv, kHfiPortBitstream, 0u, us->bComv.iova, us->bComv.size);
+            if (!isAv1) {
+                hfiReleaseBuf(s, sid, kHfiBufNonComv, kHfiPortBitstream, 0u, us->bNonComv.iova, us->bNonComv.size);
+            }
         }
         hfiReleaseBuf(s, sid, kHfiBufLine,    kHfiPortBitstream, 0u, us->bLine.iova,    us->bLine.size);
+        if (isAv1 && us->bPartialData.iova) {
+            hfiReleaseBuf(s, sid, kHfiBufPartialData, kHfiPortBitstream, 0u, us->bPartialData.iova, us->bPartialData.size);
+        }
         for (uint32_t ms = 0u; ms < 50u && us->relBufDoneCnt < wantRel && !us->sessErr && s->lastErr == 0; ms += 2u) {
             processMsgQueue(s);
             if (us->relBufDoneCnt >= wantRel) break;
             sleepIrqWakeableLocked(s, 2u);
         }
         logf("[iris] UC sess=0x%x PSC relDone=%u/%u\n", sid, us->relBufDoneCnt, wantRel);
-        us->bBinOld = us->bBin; us->bComvOld = us->bComv; us->bNonComvOld = us->bNonComv; us->bLineOld = us->bLine;
+        us->bBinOld = us->bBin; us->bComvOld = us->bComv; us->bNonComvOld = us->bNonComv;
+        us->bLineOld = us->bLine; us->bPartialDataOld = us->bPartialData;
         bzero(&us->bBin, sizeof(us->bBin)); bzero(&us->bComv, sizeof(us->bComv));
         bzero(&us->bNonComv, sizeof(us->bNonComv)); bzero(&us->bLine, sizeof(us->bLine));
+        bzero(&us->bPartialData, sizeof(us->bPartialData));
 
         uint32_t szBin     = calcSessionBinSize(us->codec, decW, decH, us->is10Bit);
-        uint32_t szComv    = calcSessionComvSize(us->codec, decW, decH, dpbCnt);
+        uint32_t szComv    = calcSessionComvSize(us->codec, decW, decH, needComv);
         uint32_t szNonComv = calcSessionNonComvSize(us->codec, decW, decH);
         uint32_t szLine    = calcSessionLineSize(us->codec, decW, decH);
+        uint32_t szPartial = calcSessionPartialDataSize(us->codec, decW, decH);
         if (!allocDmaBufAt(s, us->bBin, szBin, false, us->nsCursor, us->nsLimit) ||
             (szComv > 0u && !allocDmaBufAt(s, us->bComv, szComv, false, us->nsCursor, us->nsLimit)) ||
             (szNonComv > 0u && !allocDmaBufAt(s, us->bNonComv, szNonComv, false, us->nsCursor, us->nsLimit)) ||
+            (szPartial > 0u && !allocDmaBufAt(s, us->bPartialData, szPartial, true, us->pxlCursor, us->pxlLimit)) ||
             !allocDmaBufAt(s, us->bLine, szLine, false, us->nsCursor, us->nsLimit)) {
             return PeridotIrisErrHw;
         }
 
         hfiQueueBuf(s, sid, kHfiBufBin,     kHfiPortBitstream, 0u, us->bBin.iova,     us->bBin.size,     0u, 0ull);
         if (szComv > 0u) {
-            hfiSendPropU32(s, sid, kHfiPropComvBufCount, kHfiPortBitstream, kHfiPayloadU32, dpbCnt);
+            hfiSendPropU32(s, sid, kHfiPropComvBufCount, kHfiPortBitstream, kHfiPayloadU32, needComv);
             hfiQueueBuf(s, sid, kHfiBufComv, kHfiPortBitstream, 0u, us->bComv.iova, us->bComv.size, 0u, 0ull);
         }
         if (szNonComv > 0u) {
             hfiQueueBuf(s, sid, kHfiBufNonComv, kHfiPortBitstream, 0u, us->bNonComv.iova, us->bNonComv.size, 0u, 0ull);
         }
         hfiQueueBuf(s, sid, kHfiBufLine,    kHfiPortBitstream, 0u, us->bLine.iova,    us->bLine.size,    0u, 0ull);
-        us->comvCap = dpbCnt;
+        if (szPartial > 0u) {
+            hfiQueueBuf(s, sid, kHfiBufPartialData, kHfiPortBitstream, 0u, us->bPartialData.iova, us->bPartialData.size, 0u, 0ull);
+        }
+        us->comvCap = needComv;
     }
     hfiSendPropU32(s, sid, kHfiPropStage, kHfiPortNone, kHfiPayloadU32, 2u);
     hfiSendPropU32(s, sid, kHfiPropPipe,  kHfiPortNone, kHfiPayloadU32, kIrisNumVppPipes);
@@ -3297,7 +3520,27 @@ int32_t userStartRawAfterPscLocked(IrisState *s, IrisUserSession *us) {
     }
 
     // Align RAW PSC subscribe + mirror strictly with Linux mainline iris_hfi_gen2_command.c L969-1045!
-    if (us->codec == PeridotIrisCodecVp9) {
+    if (isAv1) {
+        // cliffs_vdec_psc_av1 (10 props): res, crop, bit_depth, min_out, fg, sb, profile, level, tier, signal_color
+        const uint32_t pscSubA[11] = {
+            kHfiModePsc,
+            kHfiPropBitstreamRes, kHfiPropCropOffsets, kHfiPropBitDepth,
+            kHfiPropFwMinOutCount, kHfiPropAv1FilmGrainPresent, kHfiPropAv1SuperblockEnabled,
+            kHfiPropProfile, kHfiPropLevel, kHfiPropTier, kHfiPropSignalColorInfo
+        };
+        hfiSendSingle(s, sid, kHfiCmdSubscribeMode, kHfiHostFlagRespReq | kHfiHostFlagIntrReq,
+                      kHfiPayloadU32Array, kHfiPortRaw, pscSubA, sizeof(pscSubA));
+        hfiSendPropU32(s, sid, kHfiPropBitstreamRes,         kHfiPortRaw, kHfiPayload32Packed, us->psc.bitstreamRes);
+        hfiSendPropU64Pair(s, sid, kHfiPropCropOffsets,      kHfiPortRaw, us->psc.cropOffsets[0], us->psc.cropOffsets[1]);
+        hfiSendPropU32(s, sid, kHfiPropBitDepth,             kHfiPortRaw, kHfiPayloadU32,      us->psc.bitDepth ? us->psc.bitDepth : kHfiBitDepth8);
+        hfiSendPropU32(s, sid, kHfiPropFwMinOutCount,        kHfiPortRaw, kHfiPayloadU32,      us->psc.fwMinOutCount);
+        hfiSendPropU32(s, sid, kHfiPropAv1FilmGrainPresent,  kHfiPortRaw, kHfiPayloadU32Enum,  us->psc.av1FilmGrain);
+        hfiSendPropU32(s, sid, kHfiPropAv1SuperblockEnabled, kHfiPortRaw, kHfiPayloadU32Enum,  us->psc.av1Superblock);
+        hfiSendPropU32(s, sid, kHfiPropProfile,              kHfiPortRaw, kHfiPayloadU32Enum,  us->psc.profile);
+        hfiSendPropU32(s, sid, kHfiPropLevel,                kHfiPortRaw, kHfiPayloadU32Enum,  us->psc.level);
+        hfiSendPropU32(s, sid, kHfiPropTier,                 kHfiPortRaw, kHfiPayloadU32Enum,  us->psc.tier);
+        hfiSendPropU32(s, sid, kHfiPropSignalColorInfo,      kHfiPortRaw, kHfiPayload32Packed, us->psc.signalColorInfo);
+    } else if (us->codec == PeridotIrisCodecVp9) {
         // cliffs_vdec_psc_vp9: res, crop, bit_depth, min_out, profile, level
         const uint32_t pscSubV[7] = {
             kHfiModePsc,
@@ -3414,9 +3657,10 @@ int32_t userStartRawAfterPscLocked(IrisState *s, IrisUserSession *us) {
 
     us->pscSeen = 0u;
     us->rawStarted = true;
-    logf("[iris] UC sess=0x%x STREAMING! dec=%ux%u minOut=%u dpb=%uK raw=%uK(x%u) reusedInt=%u prof=0x%x lvl=0x%x poc=%u mr=0x%x\n",
+    logf("[iris] UC sess=0x%x STREAMING! dec=%ux%u minOut=%u dpb=%uK raw=%uK(x%u) reusedInt=%u prof=0x%x lvl=0x%x poc=%u mr=0x%x fg=%u sb=%u\n",
          sid, decW, decH, minOut, szDpb >> 10, us->regBufSize >> 10, us->regOutCount,
-         reuseInt ? 1u : 0u, us->psc.profile, us->psc.level, us->psc.pocType, us->psc.maxReorderFrames);
+         reuseInt ? 1u : 0u, us->psc.profile, us->psc.level, us->psc.pocType, us->psc.maxReorderFrames,
+         us->psc.av1FilmGrain, us->psc.av1Superblock);
     return PeridotIrisOk;
 }
 
@@ -3444,10 +3688,11 @@ extern "C" int32_t peridot_iris_uc_open_session(void *ownerTag, const PeridotIri
     if (!s || !s->hfiLock) { out->status = PeridotIrisErrNotReady; return out->status; }
     const bool isHevc  = (in->codec == PeridotIrisCodecHevc);
     const bool isVp9   = (in->codec == PeridotIrisCodecVp9);
-    const bool is10Bit     = (isHevc || isVp9) && ((in->flags & PERIDOT_IRIS_OPEN_FLAG_10BIT) != 0u);
+    const bool isAv1   = (in->codec == PeridotIrisCodecAv1);
+    const bool is10Bit     = (isHevc || isVp9 || isAv1) && ((in->flags & PERIDOT_IRIS_OPEN_FLAG_10BIT) != 0u);
     const bool decodeOrder = ((in->flags & PERIDOT_IRIS_OPEN_FLAG_DECODE_ORDER) != 0u);
-    if ((in->codec != PeridotIrisCodecAvc && !isHevc && !isVp9) ||
-        (!isHevc && !isVp9 && (in->flags & PERIDOT_IRIS_OPEN_FLAG_10BIT) != 0u) ||
+    if ((in->codec != PeridotIrisCodecAvc && !isHevc && !isVp9 && !isAv1) ||
+        (!isHevc && !isVp9 && !isAv1 && (in->flags & PERIDOT_IRIS_OPEN_FLAG_10BIT) != 0u) ||
         in->width < 64u || in->height < 64u || in->width > 4096u || in->height > 4096u ||
         (uint64_t)in->width * (uint64_t)in->height > 4096ull * 2304ull) {
         out->status = PeridotIrisErrBadArg;
@@ -3509,9 +3754,10 @@ extern "C" int32_t peridot_iris_uc_open_session(void *ownerTag, const PeridotIri
         return out->status;
     }
 
+
     // 2. Initial codec & bitstream properties (fwMinOutCount=4 forces clean PSC on first IDR!)
     hfiSendPropU32(s, sid, kHfiPropCodec,            kHfiPortNone,      kHfiPayloadU32Enum,
-                   isVp9 ? kHfiCodecDecodeVp9 : (isHevc ? kHfiCodecDecodeHevc : kHfiCodecDecodeAvc));
+                   isAv1 ? kHfiCodecDecodeAv1 : (isVp9 ? kHfiCodecDecodeVp9 : (isHevc ? kHfiCodecDecodeHevc : kHfiCodecDecodeAvc)));
     hfiSendPropU32(s, sid, kHfiPropDecDefaultHeader,     kHfiPortBitstream, kHfiPayloadU32,      0u);
     hfiSendPropU32(s, sid, kHfiPropDecStartFromRapFrame, kHfiPortBitstream, kHfiPayloadU32,      1u);
     if (us->decodeOrder) {
@@ -3527,11 +3773,15 @@ extern "C" int32_t peridot_iris_uc_open_session(void *ownerTag, const PeridotIri
     us->psc.fwMinOutCount   = 4u;
     hfiSendPropU32(s, sid, kHfiPropBitstreamRes,         kHfiPortBitstream, kHfiPayload32Packed, us->psc.bitstreamRes);
     hfiSendPropU64Pair(s, sid, kHfiPropCropOffsets,      kHfiPortBitstream, 0u, 0u);
-    if (!isHevc && !isVp9) hfiSendPropU32(s, sid, kHfiPropCodedFrames, kHfiPortBitstream, kHfiPayload32Packed, 1u);
+    if (!isHevc && !isVp9 && !isAv1) hfiSendPropU32(s, sid, kHfiPropCodedFrames, kHfiPortBitstream, kHfiPayload32Packed, 1u);
     hfiSendPropU32(s, sid, kHfiPropBitDepth,             kHfiPortBitstream, kHfiPayloadU32,      bitDepthVal);
     hfiSendPropU32(s, sid, kHfiPropFwMinOutCount,        kHfiPortBitstream, kHfiPayloadU32,      4u);
-    if (!isHevc && !isVp9) hfiSendPropU32(s, sid, kHfiPropPocType, kHfiPortBitstream, kHfiPayloadU32,      0u);
-    if (!isVp9) {
+    if (!isHevc && !isVp9 && !isAv1) hfiSendPropU32(s, sid, kHfiPropPocType, kHfiPortBitstream, kHfiPayload32Packed, 0u);
+    if (isAv1) {
+        hfiSendPropU32(s, sid, kHfiPropSignalColorInfo,      kHfiPortBitstream, kHfiPayload32Packed, 0u);
+        hfiSendPropU32(s, sid, kHfiPropAv1OpPoint,           kHfiPortBitstream, kHfiPayloadU32,      0u);
+        hfiSendPropU32(s, sid, kHfiPropAv1DrapConfig,        kHfiPortBitstream, kHfiPayloadU32,      0u);
+    } else if (!isVp9) {
         hfiSendPropU32(s, sid, kHfiPropSignalColorInfo,      kHfiPortBitstream, kHfiPayload32Packed, 0u);
         hfiSendPropU32(s, sid, kHfiPropMaxReorderFrames,     kHfiPortBitstream, kHfiPayload32Packed, 0u);
     }
@@ -3540,7 +3790,9 @@ extern "C" int32_t peridot_iris_uc_open_session(void *ownerTag, const PeridotIri
     const uint32_t openPx = us->initW * us->initH;
     const bool isHighRes = (openPx > 1920u * 1088u);
     const bool isUhd     = (openPx > 2560u * 1440u);
-    uint32_t initComvCap = isUhd ? (is10Bit ? 14u : 18u) : (isHighRes ? 16u : 20u);
+    uint32_t initComvCap = isAv1
+        ? calcAv1NumComv(us->initW, us->initH, isUhd ? 15u : 16u)
+        : (isUhd ? (is10Bit ? 14u : 18u) : (isHighRes ? 16u : 20u));
     us->comvCap = initComvCap;
     us->inSlotCount = isUhd ? 8u : kUserInSlots;
     uint32_t szPersist = calcSessionPersistSize(in->codec);
@@ -3548,6 +3800,7 @@ extern "C" int32_t peridot_iris_uc_open_session(void *ownerTag, const PeridotIri
     uint32_t szComv    = calcSessionComvSize(in->codec, us->initW, us->initH, initComvCap);
     uint32_t szNonComv = calcSessionNonComvSize(in->codec, us->initW, us->initH);
     uint32_t szLine    = calcSessionLineSize(in->codec, us->initW, us->initH);
+    uint32_t szPartial = calcSessionPartialDataSize(in->codec, us->initW, us->initH);
     uint32_t inSlotSz  = isUhd ? (4u * 1024u * 1024u) : (isHighRes ? (2u * 1024u * 1024u) : (1024u * 1024u));
 
     bool okAlloc =
@@ -3555,6 +3808,7 @@ extern "C" int32_t peridot_iris_uc_open_session(void *ownerTag, const PeridotIri
         allocDmaBufAt(s, us->bBin,     szBin,     false, us->nsCursor, us->nsLimit) &&
         (szComv == 0u    || allocDmaBufAt(s, us->bComv,    szComv,    false, us->nsCursor, us->nsLimit)) &&
         (szNonComv == 0u || allocDmaBufAt(s, us->bNonComv, szNonComv, false, us->nsCursor, us->nsLimit)) &&
+        (szPartial == 0u || allocDmaBufAt(s, us->bPartialData, szPartial, true, us->pxlCursor, us->pxlLimit)) &&
         allocDmaBufAt(s, us->bLine,    szLine,    false, us->nsCursor, us->nsLimit);
     for (uint32_t i = 0u; okAlloc && i < us->inSlotCount; ++i) {
         okAlloc = allocDmaBufAt(s, us->inBufs[i], inSlotSz, false, us->nsCursor, us->nsLimit, 0u, true);
@@ -3576,9 +3830,21 @@ extern "C" int32_t peridot_iris_uc_open_session(void *ownerTag, const PeridotIri
         hfiQueueBuf(s, sid, kHfiBufNonComv, kHfiPortBitstream, 0u, us->bNonComv.iova, us->bNonComv.size, 0u, 0ull);
     }
     hfiQueueBuf(s, sid, kHfiBufLine,    kHfiPortBitstream, 0u, us->bLine.iova,    us->bLine.size,    0u, 0ull);
+    if (szPartial > 0u) {
+        hfiQueueBuf(s, sid, kHfiBufPartialData, kHfiPortBitstream, 0u, us->bPartialData.iova, us->bPartialData.size, 0u, 0ull);
+    }
 
     const uint32_t inPropSub[2] = { kHfiModeProperty, kHfiPropNoOutput };
-    if (isVp9) {
+    if (isAv1) {
+        const uint32_t pscSubA[11] = {
+            kHfiModePsc,
+            kHfiPropBitstreamRes, kHfiPropCropOffsets, kHfiPropBitDepth,
+            kHfiPropFwMinOutCount, kHfiPropAv1FilmGrainPresent, kHfiPropAv1SuperblockEnabled,
+            kHfiPropProfile, kHfiPropLevel, kHfiPropTier, kHfiPropSignalColorInfo
+        };
+        hfiSendSingle(s, sid, kHfiCmdSubscribeMode, kHfiHostFlagRespReq | kHfiHostFlagIntrReq,
+                      kHfiPayloadU32Array, kHfiPortBitstream, pscSubA, sizeof(pscSubA));
+    } else if (isVp9) {
         const uint32_t pscSubV[7] = {
             kHfiModePsc,
             kHfiPropBitstreamRes, kHfiPropCropOffsets, kHfiPropBitDepth,
@@ -3613,6 +3879,7 @@ extern "C" int32_t peridot_iris_uc_open_session(void *ownerTag, const PeridotIri
                        kHfiPayloadNone, kHfiPortBitstream, nullptr, 0u) ||
         !waitUserCondLocked(s, us, &us->startInDone, 1000u)) {
         logf("[iris] UC START(BITSTREAM) fail sess=0x%x err=0x%x\n", sid, us->sessErr);
+        flushSfrAndDebug(s);
         destroyUserSessionLocked(s, us);
         IOLockUnlock(s->hfiLock);
         out->status = PeridotIrisErrHw;
@@ -3631,7 +3898,7 @@ extern "C" int32_t peridot_iris_uc_open_session(void *ownerTag, const PeridotIri
     out->status        = PeridotIrisOk;
 
     logf("[iris] UC open OK sess=0x%x %s b%u %ux%u (stride=%u scan=%u sz=%uK nsSlots=%u slotKB=%u do=%u)\n",
-         sid, isVp9 ? "VP9" : (isHevc ? "HEVC" : "AVC"), is10Bit ? 10u : 8u, in->width, in->height, strideY, scanlinesY,
+         sid, isAv1 ? "AV1" : (isVp9 ? "VP9" : (isHevc ? "HEVC" : "AVC")), is10Bit ? 10u : 8u, in->width, in->height, strideY, scanlinesY,
          outSz >> 10, us->inSlotCount, inSlotSz >> 10, decodeOrder ? 1u : 0u);
     IOLockUnlock(s->hfiLock);
     return PeridotIrisOk;

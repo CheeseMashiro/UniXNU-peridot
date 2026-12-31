@@ -17,6 +17,7 @@ enum PeridotIrisCodec : uint32_t {
     PeridotIrisCodecAvc  = 1u,
     PeridotIrisCodecHevc = 3u,
     PeridotIrisCodecVp9  = 5u,
+    PeridotIrisCodecAv1  = 7u,
 };
 
 enum PeridotIrisSelector : uint32_t {
